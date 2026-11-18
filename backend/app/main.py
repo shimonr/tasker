@@ -890,3 +890,55 @@ def decline_reward_suggestion(suggestion_id: int, current_user: models.User = De
     db.delete(owned_reward_suggestion(db, suggestion_id, current_user))
     db.commit()
     return {"message": "Reward idea declined."}
+
+
+# ---------------------------------------------------------------- allowance: gold coins per week or month
+
+
+def owned_child(db: Session, child_id: int, parent: models.User) -> models.User:
+    child = crud.get_user(db, child_id)
+    if not child or child.role != models.UserRole.child or child.family_id != parent.family_id:
+        raise not_found("Kid not found")
+    return child
+
+
+@app.get("/api/child/allowance", response_model=schemas.AllowanceRead)
+def my_allowance(current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    return crud.allowance_view(db, current_user)
+
+
+@app.get("/api/parent/children/{child_id}/allowance", response_model=schemas.AllowanceRead)
+def kid_allowance(child_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return crud.allowance_view(db, owned_child(db, child_id, current_user))
+
+
+@app.put("/api/parent/children/{child_id}/allowance", response_model=schemas.AllowanceRead)
+def set_allowance(child_id: int, body: schemas.AllowanceTargetUpdate, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    child = owned_child(db, child_id, current_user)
+    child.allowance_target = body.target
+    child.allowance_period = body.period
+    db.commit()
+    return crud.allowance_view(db, child)
+
+
+@app.post("/api/parent/children/{child_id}/coin-changes", response_model=schemas.CoinChangeRead)
+def add_coin_change(child_id: int, body: schemas.CoinChangeCreate, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    child = owned_child(db, child_id, current_user)
+    change = models.CoinChange(child_id=child.id, parent_id=current_user.id, kind=body.kind, amount=body.amount, reason=body.reason)
+    db.add(change)
+    db.commit()
+    db.refresh(change)
+    sign = "+" if body.kind == "good" else "−"
+    background.add_task(push.notify, child.id, "Gold coins updated 🪙", f"{sign}{body.amount} coins: {body.reason}", "/child")
+    return change
+
+
+@app.delete("/api/parent/coin-changes/{change_id}", response_model=schemas.Message)
+def delete_coin_change(change_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    change = db.get(models.CoinChange, change_id)
+    if not change or change.child.family_id != current_user.family_id:
+        raise not_found("Coin change not found")
+    db.delete(change)
+    db.commit()
+    return {"message": "Coin change removed."}
+

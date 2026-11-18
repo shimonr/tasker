@@ -1,4 +1,4 @@
-import type { Assignment, ChildStats, Occurrence, Redemption, Reward, Task, User } from '../types'
+import type { Allowance, Assignment, ChildStats, CoinChange, Occurrence, Redemption, Reward, Task, User } from '../types'
 
 export const parent: User = { id: 1, email: 'mom@example.com', username: 'mom', full_name: 'Mom Rivera', role: 'parent', created_at: '2026-01-01T00:00:00Z', email_verified: true }
 export const mia: User = { id: 2, email: 'mia@example.com', username: 'mia', full_name: 'Mia', role: 'child', created_at: '2026-01-02T00:00:00Z', email_verified: true }
@@ -87,5 +87,26 @@ export const childStats = (extra: Partial<ChildStats> = {}): ChildStats => ({
   completed_count: 0,
   streak_days: 0,
   badges: [],
+  ...extra,
+})
+
+export const coinChange = (extra: Partial<CoinChange> = {}): CoinChange => ({
+  id: 1,
+  kind: 'good',
+  amount: 3,
+  reason: 'Helped with dinner',
+  parent_name: 'Mom Rivera',
+  created_at: '2026-11-17T18:00:00Z',
+  ...extra,
+})
+
+export const allowance = (extra: Partial<Allowance> = {}): Allowance => ({
+  target: 20,
+  period: 'week',
+  coins: 12,
+  period_start: '2026-11-16',
+  period_end: '2026-11-22',
+  earned: false,
+  changes: [],
   ...extra,
 })

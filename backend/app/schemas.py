@@ -436,3 +436,35 @@ class SuggestionRead(ORMModel):
     child_id: int
     child_name: Optional[str] = None
     created_at: UTCDateTime
+
+
+class CoinChangeCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    kind: Literal["good", "bad"]
+    amount: int = Field(ge=1, le=100)
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class CoinChangeRead(ORMModel):
+    id: int
+    kind: str
+    amount: int
+    reason: str
+    parent_name: Optional[str] = None
+    created_at: UTCDateTime
+
+
+class AllowanceTargetUpdate(BaseModel):
+    target: Optional[int] = Field(None, ge=0, le=1000)
+    period: Literal["week", "month"]
+
+
+class AllowanceRead(BaseModel):
+    target: Optional[int] = None
+    period: str
+    coins: int
+    period_start: str
+    period_end: str
+    earned: bool
+    changes: List[CoinChangeRead]

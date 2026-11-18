@@ -12,6 +12,7 @@ import {
   deleteTask,
   fetchChildren,
   fetchFamily,
+  fetchKidAllowance,
   fetchParentTasks,
   fetchRedemptions,
   fetchRewards,
@@ -26,8 +27,9 @@ import {
   updateTask,
   updateTaskStatus,
 } from '../api'
-import type { FamilyView, NewChild, ParentStats, Redemption, Reward, RewardSuggestion, StatusLog, Suggestion, Task, TaskInput, TaskStatus, User } from '../types'
+import type { Allowance, FamilyView, NewChild, ParentStats, Redemption, Reward, RewardSuggestion, StatusLog, Suggestion, Task, TaskInput, TaskStatus, User } from '../types'
 import AddKidForm from '../components/AddKidForm'
+import AllowanceCard from '../components/AllowanceCard'
 import Approvals from '../components/Approvals'
 import FamilyPanel from '../components/FamilyPanel'
 import Modal from '../components/Modal'
@@ -67,6 +69,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
   const [redemptions, setRedemptions] = useState<Redemption[]>([])
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [rewardIdeas, setRewardIdeas] = useState<RewardSuggestion[]>([])
+  const [allowances, setAllowances] = useState<Record<number, Allowance>>({})
   const [version, setVersion] = useState(0)
   const [filter, setFilter] = useState<number | 'all'>('all')
   const [addingKid, setAddingKid] = useState(false)
@@ -90,6 +93,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
       fetchSuggestions(),
       fetchRewardSuggestions(),
     ])
+    const nextAllowances = await Promise.all(nextKids.map((kid) => fetchKidAllowance(kid.id)))
     setTasks(nextTasks)
     setStats(nextStats)
     setKids(nextKids)
@@ -98,6 +102,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
     setRedemptions(nextRedemptions)
     setSuggestions(nextSuggestions)
     setRewardIdeas(nextRewardIdeas)
+    setAllowances(Object.fromEntries(nextKids.map((kid, index) => [kid.id, nextAllowances[index]])))
     setVersion((n) => n + 1)
   }, [])
 
@@ -216,6 +221,8 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
           )}
         </div>
       </section>
+
+      <AllowanceCard kids={kids} allowances={allowances} run={refreshAfter} />
 
       <WeekChart version={version} />
 

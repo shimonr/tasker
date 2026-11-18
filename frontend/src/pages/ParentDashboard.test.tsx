@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
+  addCoinChange,
   advanceTask,
   approveOccurrence,
   approveRewardSuggestion,
@@ -15,6 +16,7 @@ import {
   deleteTask,
   fetchChildren,
   fetchFamily,
+  fetchKidAllowance,
   fetchParentTasks,
   fetchPushConfig,
   fetchRedemptions,
@@ -36,9 +38,13 @@ import {
 } from '../api'
 import ParentDashboard from './ParentDashboard'
 import type { FamilyView, ParentStats, RewardSuggestion, Suggestion, WeekView } from '../types'
-import { assignment, leo, mia, occurrence, parent, recurringTask, redemption, reward, rotatingTask, task } from '../test/fixtures'
+import { allowance, assignment, coinChange, leo, mia, occurrence, parent, recurringTask, redemption, reward, rotatingTask, task } from '../test/fixtures'
 
 vi.mock('../api', () => ({
+  addCoinChange: vi.fn(),
+  deleteCoinChange: vi.fn(),
+  fetchKidAllowance: vi.fn(),
+  setAllowanceTarget: vi.fn(),
   advanceTask: vi.fn(),
   approveOccurrence: vi.fn(),
   approveTask: vi.fn(),
@@ -139,6 +145,8 @@ describe('ParentDashboard', () => {
       updateTaskStatus,
     ])
       vi.mocked(fn).mockResolvedValue({} as never)
+    vi.mocked(fetchKidAllowance).mockImplementation(async (childId) => allowance({ coins: childId === mia.id ? 12 : 0, changes: childId === mia.id ? [coinChange()] : [] }))
+    vi.mocked(addCoinChange).mockResolvedValue(coinChange())
   })
 
   it('shows summary tiles and the star leaderboard', async () => {
@@ -468,4 +476,22 @@ describe('ParentDashboard', () => {
     expect(await screen.findByRole('heading', { name: '📅 Week at a glance' })).toBeInTheDocument()
     expect(fetchWeek).toHaveBeenCalled()
   })
+  it('shows each kid’s gold coins, and reloads them after a coin change is added', async () => {
+    await renderDashboard()
+    const allowanceList = screen.getByRole('list', { name: "Kids' allowances" })
+    const miaBlock = within(allowanceList).getByRole('heading', { name: 'Mia' }).closest('li')!
+    expect(within(miaBlock).getByText('🪙 12')).toBeInTheDocument()
+    expect(within(miaBlock).getByText('Helped with dinner')).toBeInTheDocument()
+    expect(fetchKidAllowance).toHaveBeenCalledWith(mia.id)
+    expect(fetchKidAllowance).toHaveBeenCalledWith(leo.id)
+
+    await userEvent.click(within(miaBlock).getByRole('button', { name: '➕ Coin change' }))
+    const dialog = screen.getByRole('dialog', { name: 'Coin change for Mia' })
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'Helped with dinner')
+    await userEvent.click(within(dialog).getByRole('button', { name: '🪙 Save coins' }))
+    expect(addCoinChange).toHaveBeenCalledWith(mia.id, { kind: 'good', amount: 5, reason: 'Helped with dinner' })
+    expect(await screen.findByRole('status')).toHaveTextContent('Coins updated 🪙')
+    expect(fetchKidAllowance).toHaveBeenCalledTimes(4)
+  })
+
 })

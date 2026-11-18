@@ -1,6 +1,10 @@
 import axios from 'axios'
 import type {
+  Allowance,
+  AllowanceTargetInput,
   ChildStats,
+  CoinChange,
+  CoinChangeInput,
   FamilySummary,
   FamilyView,
   JoinInput,
@@ -148,6 +152,11 @@ export const fetchTaskBank = () => data<string[]>(api.get('/parent/task-bank'))
 export const fetchSuggestions = () => data<Suggestion[]>(api.get('/parent/suggestions'))
 export const approveSuggestion = (suggestionId: number) => data<Task>(api.post(`/parent/suggestions/${suggestionId}/approve`))
 export const declineSuggestion = (suggestionId: number) => data<Message>(api.post(`/parent/suggestions/${suggestionId}/decline`))
+export const fetchKidAllowance = (childId: number) => data<Allowance>(api.get(`/parent/children/${childId}/allowance`))
+export const setAllowanceTarget = (childId: number, input: AllowanceTargetInput) =>
+  data<Allowance>(api.put(`/parent/children/${childId}/allowance`, input))
+export const addCoinChange = (childId: number, change: CoinChangeInput) => data<CoinChange>(api.post(`/parent/children/${childId}/coin-changes`, change))
+export const deleteCoinChange = (changeId: number) => data<Message>(api.delete(`/parent/coin-changes/${changeId}`))
 
 export const fetchChildTasks = () => data<Task[]>(api.get('/child/tasks'))
 export const fetchChildStats = () => data<ChildStats>(api.get('/child/stats'))
@@ -156,6 +165,7 @@ export const completeOccurrence = (occurrenceId: number) => data<Occurrence>(api
 export const fetchChildRewards = () => data<Reward[]>(api.get('/child/rewards'))
 export const redeemReward = (rewardId: number) => data<Redemption>(api.post(`/child/rewards/${rewardId}/redeem`))
 export const fetchChildRedemptions = () => data<Redemption[]>(api.get('/child/redemptions'))
+export const fetchChildAllowance = () => data<Allowance>(api.get('/child/allowance'))
 export const suggestMission = (suggestion: SuggestionInput) => data<Suggestion>(api.post('/child/suggestions', suggestion))
 export const suggestReward = (suggestion: RewardSuggestionInput) => data<RewardSuggestion>(api.post('/child/reward-suggestions', suggestion))
 

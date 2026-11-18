@@ -274,6 +274,48 @@ export interface Redemption {
   fulfilled_at?: string | null
 }
 
+export type AllowancePeriod = 'week' | 'month'
+
+/** A change to a kid's gold coins: a bonus ("good") or a penalty ("bad"). */
+export interface CoinChange {
+  id: number
+  kind: 'good' | 'bad'
+  amount: number
+  reason: string
+  /** Null when the grown-up who made the change is no longer in the family. */
+  parent_name: string | null
+  created_at: string
+}
+
+export interface Allowance {
+  /** Gold coins to reach in each period. Null when no target is set. */
+  target: number | null
+  period: AllowancePeriod
+  /** Stars earned this period plus coin changes. Can drop below zero after penalties. */
+  coins: number
+  /** First day of the current period (yyyy-mm-dd). */
+  period_start: string
+  /** Last day of the current period (yyyy-mm-dd). */
+  period_end: string
+  earned: boolean
+  /** This period's coin changes, newest first. */
+  changes: CoinChange[]
+}
+
+export interface AllowanceTargetInput {
+  /** 0 to 1000. Null clears the target. */
+  target: number | null
+  period: AllowancePeriod
+}
+
+export interface CoinChangeInput {
+  kind: 'good' | 'bad'
+  /** 1 to 100 coins. */
+  amount: number
+  /** 1 to 200 characters. */
+  reason: string
+}
+
 export interface WeekItem {
   task_id: number
   occurrence_id?: number | null

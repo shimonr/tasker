@@ -1,12 +1,13 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { completeOccurrence, completeTask, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
+import { completeOccurrence, completeTask, fetchChildAllowance, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
 import ChildDashboard from './ChildDashboard'
-import { assignment, childStats, mia, occurrence, recurringTask, redemption, reward, task } from '../test/fixtures'
+import { allowance, assignment, childStats, coinChange, mia, occurrence, recurringTask, redemption, reward, task } from '../test/fixtures'
 
 vi.mock('../api', () => ({
   fetchChildTasks: vi.fn(),
   fetchChildStats: vi.fn(),
+  fetchChildAllowance: vi.fn(),
   fetchChildRewards: vi.fn(),
   fetchChildRedemptions: vi.fn(),
   completeTask: vi.fn(),
@@ -33,6 +34,7 @@ describe('ChildDashboard', () => {
     vi.mocked(fetchChildStats).mockResolvedValue(childStats({ stars: 12, spent: 4, balance: 8, completed_count: 5, streak_days: 3 }))
     vi.mocked(fetchChildRewards).mockResolvedValue([])
     vi.mocked(fetchChildRedemptions).mockResolvedValue([])
+    vi.mocked(fetchChildAllowance).mockResolvedValue(allowance())
     vi.mocked(completeTask).mockResolvedValue({})
     vi.mocked(completeOccurrence).mockResolvedValue(occurrence(21, '2026-01-03T00:00:00Z'))
     vi.mocked(updateTaskStatus).mockResolvedValue({})
@@ -113,7 +115,7 @@ describe('ChildDashboard', () => {
     renderDashboard({ ...mia, full_name: null })
     expect(await screen.findByText(/No tasks right now/)).toBeInTheDocument()
     expect(screen.getByText('Hi mia! 👋')).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('progressbar', { name: "Today's progress" })).not.toBeInTheDocument()
     expect(screen.getByText(/The shop is empty/)).toBeInTheDocument()
     expect(screen.getByText(/Nothing yet. Save up your stars/)).toBeInTheDocument()
   })
@@ -281,5 +283,39 @@ describe('ChildDashboard', () => {
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Suggest a reward' })).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(suggestReward).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the gold coin progress and the coin changes at the very top, above the stars', async () => {
+    vi.mocked(fetchChildAllowance).mockResolvedValue(
+      allowance({
+        coins: 12,
+        changes: [
+          coinChange({ id: 2, kind: 'bad', amount: 3, reason: 'Left the bike out', parent_name: 'Dad Rivera' }),
+          coinChange({ id: 1, kind: 'good', amount: 5, reason: 'Helped with dinner', parent_name: null }),
+        ],
+      }),
+    )
+    renderDashboard()
+    const coins = await screen.findByRole('heading', { name: '🪙 Gold coins this week' })
+    expect(screen.getByText('🪙 12')).toBeInTheDocument()
+    expect(screen.getByText('of 20')).toBeInTheDocument()
+    expect(screen.getByText('8 more coins to earn your allowance')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Gold coins' })).toHaveAttribute('aria-valuenow', '60')
+    const changes = screen.getByRole('list', { name: 'Coin changes' })
+    expect(within(changes).getAllByRole('listitem')[0]).toHaveTextContent('−3')
+    expect(within(changes).getAllByRole('listitem')[0]).toHaveTextContent('Left the bike out')
+    expect(within(changes).getAllByRole('listitem')[0]).toHaveTextContent('Dad Rivera')
+    expect(within(changes).getAllByRole('listitem')[1]).toHaveTextContent('+5')
+    expect(screen.getByRole('heading', { name: '🪙 Coin changes this period' })).toBeInTheDocument()
+    expect(coins.compareDocumentPosition(screen.getByRole('heading', { name: 'Hi Mia! 👋' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(fetchChildAllowance).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells a kid when there is no target or no coin changes yet', async () => {
+    vi.mocked(fetchChildAllowance).mockResolvedValue(allowance({ target: null, coins: 0, earned: false, changes: [] }))
+    renderDashboard()
+    expect(await screen.findByText('Your grown-up has not set an allowance target yet')).toBeInTheDocument()
+    expect(screen.getByText('No coin changes yet')).toBeInTheDocument()
+    expect(screen.queryByText(/of 20/)).not.toBeInTheDocument()
   })
 })

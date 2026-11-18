@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   completeOccurrence,
   completeTask,
+  fetchChildAllowance,
   fetchChildRedemptions,
   fetchChildRewards,
   fetchChildStats,
@@ -12,8 +13,10 @@ import {
   updateProfile,
   updateTaskStatus,
 } from '../api'
-import type { ChildStats, ProfileUpdate, Redemption, Reward, RewardSuggestionInput, SuggestionInput, Task, User } from '../types'
+import type { Allowance, ChildStats, ProfileUpdate, Redemption, Reward, RewardSuggestionInput, SuggestionInput, Task, User } from '../types'
 import BadgeGrid from '../components/BadgeGrid'
+import CoinChangeList from '../components/CoinChangeList'
+import CoinProgress from '../components/CoinProgress'
 import Confetti from '../components/Confetti'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
@@ -51,6 +54,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const [stats, setStats] = useState<ChildStats>({ stars: 0, spent: 0, balance: 0, completed_count: 0, streak_days: 0, badges: [] })
   const [rewards, setRewards] = useState<Reward[]>([])
   const [redemptions, setRedemptions] = useState<Redemption[]>([])
+  const [allowance, setAllowance] = useState<Allowance | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [celebrations, setCelebrations] = useState(0)
   const [editingProfile, setEditingProfile] = useState(false)
@@ -59,16 +63,18 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const { toast, attempt, notify } = useToast()
 
   const load = useCallback(async () => {
-    const [nextTasks, nextStats, nextRewards, nextRedemptions] = await Promise.all([
+    const [nextTasks, nextStats, nextRewards, nextRedemptions, nextAllowance] = await Promise.all([
       fetchChildTasks(),
       fetchChildStats(),
       fetchChildRewards(),
       fetchChildRedemptions(),
+      fetchChildAllowance(),
     ])
     setTasks(nextTasks)
     setStats(nextStats)
     setRewards(nextRewards)
     setRedemptions(nextRedemptions)
+    setAllowance(nextAllowance)
     setLoaded(true)
   }, [])
 
@@ -110,6 +116,20 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
       <Navbar user={user} onLogout={onLogout} />
       {toast}
       {celebrations > 0 && <Confetti key={celebrations} />}
+
+      {allowance && (
+        <>
+          <CoinProgress allowance={allowance} viewer="kid" />
+          <section className="card mb-8 border-leaf-200" aria-labelledby="coin-changes-heading">
+            <h2 id="coin-changes-heading" className="text-2xl text-grape-900">
+              🪙 Coin changes this period
+            </h2>
+            <div className="mt-4">
+              <CoinChangeList changes={allowance.changes} />
+            </div>
+          </section>
+        </>
+      )}
 
       <section className="card mb-8 border-sunny-200 bg-gradient-to-br from-sunny-100 via-white to-bubble-50">
         <div className="flex items-center gap-4">

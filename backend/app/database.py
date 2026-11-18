@@ -43,6 +43,8 @@ ADDED_COLUMNS = [
     # Accounts that existed before email confirmation are treated as confirmed.
     ("users", "email_verified", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("tasks", "stars", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "allowance_target", "INTEGER"),
+    ("users", "allowance_period", "VARCHAR(5) NOT NULL DEFAULT 'week'"),
 ]
 
 

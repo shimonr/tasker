@@ -3,7 +3,7 @@
 A cheerful family chore app: parents create tasks, kids complete them and collect stars ⭐, admins manage the family.
 React + TypeScript (Vite, Tailwind) frontend and a FastAPI + SQLAlchemy backend.
 
-- Release: **0.7.0**
+- Release: **0.8.0**
 
 ## Features
 

@@ -70,6 +70,10 @@ class User(Base):
     push_subscriptions = relationship("PushSubscription", cascade="all, delete-orphan")
     task_suggestions = relationship("TaskSuggestion", cascade="all, delete-orphan")
     reward_suggestions = relationship("RewardSuggestion", cascade="all, delete-orphan")
+    coin_changes = relationship("CoinChange", foreign_keys="CoinChange.child_id", cascade="all, delete-orphan")
+    # Kids' allowance: the coins a kid should reach each period (null: no target yet).
+    allowance_target = Column(Integer, nullable=True)
+    allowance_period = Column(String(5), nullable=False, default="week")
 
     @property
     def family_name(self):
@@ -260,3 +264,24 @@ class RewardSuggestion(Base):
     @property
     def child_name(self):
         return self.child.full_name or self.child.username
+
+
+class CoinChange(Base):
+    """A parent's bonus (good) or penalty (bad) on a kid's gold coins for the current period."""
+
+    __tablename__ = "coin_changes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    child_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    parent_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    kind = Column(String(4), nullable=False)
+    amount = Column(Integer, nullable=False)
+    reason = Column(String(200), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    child = relationship("User", foreign_keys=[child_id])
+    parent = relationship("User", foreign_keys=[parent_id])
+
+    @property
+    def parent_name(self):
+        return self.parent and (self.parent.full_name or self.parent.username)

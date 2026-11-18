@@ -1,6 +1,6 @@
 import calendar
 import secrets
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Iterable, List, Optional
 
 from sqlalchemy import func
@@ -164,6 +164,8 @@ def prune_unverified_users(db: Session, now: datetime) -> None:
 def delete_user(db: Session, user: models.User) -> None:
     # Tasks they created, their assignments, star history and redemptions cascade through the ORM.
     db.query(models.TaskStatusLog).filter(models.TaskStatusLog.changed_by == user.id).delete()
+    # A coin change a removed parent made stays on the kid's record, just without a name.
+    db.query(models.CoinChange).filter(models.CoinChange.parent_id == user.id).update({"parent_id": None})
     db.query(models.TaskOccurrence).filter(models.TaskOccurrence.completed_by == user.id).update({"completed_by": None})
     db.delete(user)
     db.commit()
@@ -751,3 +753,41 @@ def open_occurrences(db: Session, now: datetime) -> List[models.TaskOccurrence]:
         )
         .all()
     )
+
+
+# ---------------------------------------------------------------- allowance
+
+
+def period_bounds(period: str, today: date) -> tuple[date, date]:
+    """First and last day of the week (Monday to Sunday) or the calendar month that contains `today`."""
+    if period == "month":
+        return today.replace(day=1), date(today.year, today.month, calendar.monthrange(today.year, today.month)[1])
+    start = today - timedelta(days=today.weekday())
+    return start, start + timedelta(days=6)
+
+
+def allowance_view(db: Session, child: models.User) -> dict:
+    """A kid's coins for the current period: one per star earned, plus the parent's good and bad changes."""
+    start, end = period_bounds(child.allowance_period, utcnow().date())
+    in_period = lambda when: start <= as_utc(when).date() <= end  # noqa: E731 - a one-line date filter
+    events = db.query(models.CompletionEvent).filter(models.CompletionEvent.child_id == child.id).all()
+    changes = (
+        db.query(models.CoinChange)
+        .filter(models.CoinChange.child_id == child.id)
+        .order_by(models.CoinChange.created_at.desc(), models.CoinChange.id.desc())
+        .all()
+    )
+    changes = [change for change in changes if in_period(change.created_at)]
+    coins = sum(event.stars for event in events if in_period(event.completed_at))
+    coins += sum(change.amount if change.kind == "good" else -change.amount for change in changes)
+    target = child.allowance_target
+    return {
+        "target": target,
+        "period": child.allowance_period,
+        "coins": coins,
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "earned": target is not None and coins >= target,
+        "changes": changes,
+    }
+
