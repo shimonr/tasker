@@ -103,24 +103,35 @@
   }
 }
 
-/* Printing the week view prints only the chore chart: navigation, buttons and decorations are hidden. */
+/*
+ * Printing the week view prints only the week sheet (#week-chart). Everything else is removed from the layout with
+ * display: none, not visibility: hidden, so the hidden sections take no paper and no blank pages are printed.
+ */
 @media print {
-  body * {
-    visibility: hidden;
+  @page {
+    margin: 12mm;
   }
 
-  #week-chart,
-  #week-chart * {
-    visibility: visible;
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  body::before {
+    display: none;
+  }
+
+  body *:not(:has(#week-chart)):not(#week-chart):not(#week-chart *) {
+    display: none !important;
   }
 
   #week-chart {
-    position: absolute;
-    inset: 0 auto auto 0;
-    width: 100%;
-    margin: 0;
-    border: 0;
-    box-shadow: none;
-    background: white;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
   }
 }

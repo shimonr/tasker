@@ -1,6 +1,7 @@
-import { FormEvent, useState } from 'react'
-import { createReward, deleteReward, updateReward } from '../api'
-import type { Reward } from '../types'
+import { FormEvent, useEffect, useState } from 'react'
+import { createReward, deleteReward, fetchRewardBank, updateReward } from '../api'
+import type { Reward, RewardIdea } from '../types'
+import EmojiPicker from './EmojiPicker'
 import Modal from './Modal'
 import FormField from './FormField'
 
@@ -17,6 +18,12 @@ export default function RewardsManager({ rewards, run }: RewardsManagerProps) {
   const [editing, setEditing] = useState<Reward | null>(null)
   const [edit, setEdit] = useState(BLANK)
   const [deleting, setDeleting] = useState<Reward | null>(null)
+  const [ideas, setIdeas] = useState<RewardIdea[]>([])
+
+  // Starter ideas for the new-reward form. If they cannot be loaded, the ideas row simply stays hidden.
+  useEffect(() => {
+    fetchRewardBank().then(setIdeas).catch(() => {})
+  }, [])
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -53,9 +60,8 @@ export default function RewardsManager({ rewards, run }: RewardsManagerProps) {
           {rewards.map((reward) =>
             editing?.id === reward.id ? (
               <li key={reward.id} className="rounded-3xl border-2 border-ocean-200 bg-ocean-50/50 p-4">
-                <form className="grid gap-3 sm:grid-cols-3" aria-label={`Edit ${reward.name}`} onSubmit={(e) => { e.preventDefault(); saveEdit(reward) }}>
+                <form className="grid gap-3 sm:grid-cols-[1fr_8rem]" aria-label={`Edit ${reward.name}`} onSubmit={(e) => { e.preventDefault(); saveEdit(reward) }}>
                   <input aria-label="Edit name" required maxLength={100} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className="input py-2" />
-                  <input aria-label="Edit emoji" maxLength={8} value={edit.emoji} onChange={(e) => setEdit({ ...edit, emoji: e.target.value })} className="input py-2" />
                   <input
                     aria-label="Edit cost"
                     type="number"
@@ -66,7 +72,10 @@ export default function RewardsManager({ rewards, run }: RewardsManagerProps) {
                     onChange={(e) => setEdit({ ...edit, cost: e.target.value })}
                     className="input py-2"
                   />
-                  <div className="flex gap-2 sm:col-span-3">
+                  <div className="sm:col-span-2">
+                    <EmojiPicker value={edit.emoji} onChange={(emoji) => setEdit({ ...edit, emoji })} label="Emoji" />
+                  </div>
+                  <div className="flex gap-2 sm:col-span-2">
                     <button type="submit" className="btn-primary btn-sm">
                       💾 Save
                     </button>
@@ -105,20 +114,38 @@ export default function RewardsManager({ rewards, run }: RewardsManagerProps) {
         </ul>
       )}
 
-      <form className="grid gap-3 rounded-3xl border-2 border-dashed border-grape-200 p-4 sm:grid-cols-[1fr_6rem_8rem] sm:items-end" onSubmit={handleCreate} aria-label="New reward">
-        <FormField id="reward-name" label="Reward name" required maxLength={100} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Pizza night 🍕" />
-        <FormField id="reward-emoji" label="Emoji" maxLength={8} value={draft.emoji} onChange={(e) => setDraft({ ...draft, emoji: e.target.value })} />
-        <FormField
-          id="reward-cost"
-          label="Cost in stars"
-          type="number"
-          min={1}
-          max={10000}
-          required
-          value={draft.cost}
-          onChange={(e) => setDraft({ ...draft, cost: e.target.value })}
-        />
-        <button type="submit" className="btn-success sm:col-span-3">
+      <form className="space-y-4 rounded-3xl border-2 border-dashed border-grape-200 p-4" onSubmit={handleCreate} aria-label="New reward">
+        {ideas.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Reward ideas">
+            <span className="chip bg-sunny-200 text-grape-900">💡 Ideas</span>
+            {ideas.map((idea) => (
+              <button
+                key={idea.name}
+                type="button"
+                className="chip bg-white py-2 text-grape-700 shadow-chunky hover:bg-grape-50"
+                onClick={() => setDraft({ name: idea.name, emoji: idea.emoji, cost: String(idea.cost) })}
+              >
+                {idea.emoji} {idea.name} · ⭐ {idea.cost}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-[1fr_8rem] sm:items-end">
+          <FormField id="reward-name" label="Reward name" required maxLength={100} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Pizza night 🍕" />
+          <FormField
+            id="reward-cost"
+            label="Cost in stars"
+            hint="⭐ 1 to 10,000 stars"
+            type="number"
+            min={1}
+            max={10000}
+            required
+            value={draft.cost}
+            onChange={(e) => setDraft({ ...draft, cost: e.target.value })}
+          />
+        </div>
+        <EmojiPicker value={draft.emoji} onChange={(emoji) => setDraft({ ...draft, emoji })} label="Emoji" />
+        <button type="submit" className="btn-success w-full sm:w-auto">
           🎁 Add reward
         </button>
       </form>

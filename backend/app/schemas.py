@@ -97,8 +97,18 @@ class ChildCreate(_UserFields):
 
 class ProfileUpdate(_UserFields):
     full_name: Optional[str] = Field(None, max_length=100)
+    username: Optional[str] = Field(None, max_length=50)
+    email: Optional[EmailStr] = None
     avatar: Avatar = None
     color: Color = None
+
+
+class ParentCreate(_UserFields):
+    full_name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    username: Optional[str] = Field(None, max_length=50)
+    password: Password
+    avatar: Avatar = None
 
 
 class SignupRequest(_UserFields):
@@ -154,8 +164,6 @@ class FamilyView(BaseModel):
     members: List[UserRead]
 
 
-class InviteCode(BaseModel):
-    invite_code: str
 
 
 class FamilySummary(BaseModel):
@@ -205,6 +213,7 @@ class TaskCreate(_TaskFields):
     due_date: Optional[UTCDateTime] = None
     start_date: Optional[UTCDateTime] = None
     priority: Optional[Priority] = None
+    stars: Optional[int] = Field(None, ge=1, le=10)
     assignee_ids: List[int] = []
     recurrence: Optional[TaskRecurrence] = None
     task_type: TaskType = TaskType.adhoc
@@ -217,6 +226,7 @@ class TaskUpdate(_TaskFields):
     due_date: Optional[UTCDateTime] = None
     start_date: Optional[UTCDateTime] = None
     priority: Optional[Priority] = None
+    stars: Optional[int] = Field(None, ge=1, le=10)
     status: Optional[TaskStatus] = None
     assignee_ids: Optional[List[int]] = None
     recurrence: Optional[TaskRecurrence] = None
@@ -265,6 +275,7 @@ class TaskRead(ORMModel):
     due_date: Optional[UTCDateTime] = None
     start_date: Optional[UTCDateTime] = None
     priority: Optional[str] = None
+    stars: int = 1
     recurrence: Optional[TaskRecurrence] = None
     task_type: TaskType = TaskType.adhoc
     status: TaskStatus
@@ -320,6 +331,34 @@ class RewardRead(ORMModel):
     emoji: Optional[str] = None
     cost: int
     active: bool
+
+
+class RewardIdea(BaseModel):
+    name: str
+    emoji: str
+    cost: int
+
+
+class RewardSuggestionIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100)
+    emoji: Optional[str] = Field(None, max_length=8)
+    cost: int = Field(ge=1, le=10)
+
+
+class RewardSuggestionRead(ORMModel):
+    id: int
+    name: str
+    emoji: Optional[str] = None
+    cost: int
+    child_id: int
+    child_name: Optional[str] = None
+    created_at: UTCDateTime
+
+
+class RewardApprove(BaseModel):
+    cost: Optional[int] = Field(None, ge=1, le=10000)
 
 
 class RedemptionRead(ORMModel):

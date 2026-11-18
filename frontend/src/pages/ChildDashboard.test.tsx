@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { completeOccurrence, completeTask, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchPushConfig, redeemReward, suggestMission, updateProfile, updateTaskStatus } from '../api'
+import { completeOccurrence, completeTask, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
 import ChildDashboard from './ChildDashboard'
 import { assignment, childStats, mia, occurrence, recurringTask, redemption, reward, task } from '../test/fixtures'
 
@@ -14,6 +14,7 @@ vi.mock('../api', () => ({
   updateTaskStatus: vi.fn(),
   redeemReward: vi.fn(),
   suggestMission: vi.fn(),
+  suggestReward: vi.fn(),
   updateProfile: vi.fn(),
   fetchPushConfig: vi.fn(),
   subscribePush: vi.fn(),
@@ -198,7 +199,8 @@ describe('ChildDashboard', () => {
     const form = within(dialog).getByRole('form', { name: 'My look' })
     await userEvent.clear(within(form).getByLabelText('My name'))
     await userEvent.type(within(form).getByLabelText('My name'), 'Mia Star')
-    await userEvent.click(within(form).getByLabelText('🦄'))
+    await userEvent.click(within(form).getByRole('button', { name: /Avatar/ }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Pick an avatar' })).getByRole('button', { name: '🦄' }))
     await userEvent.click(within(form).getByRole('button', { name: '💾 Save my look' }))
     expect(updateProfile).toHaveBeenCalledWith({ full_name: 'Mia Star', avatar: '🦄', color: '#ff4fa0' })
     expect(onUserChange).toHaveBeenCalledWith(expect.objectContaining({ avatar: '🦄', color: '#123456' }))
@@ -246,5 +248,38 @@ describe('ChildDashboard', () => {
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Suggest a mission' })).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(suggestMission).toHaveBeenCalledTimes(1)
+  })
+
+  it('suggests a reward to a grown-up with an emoji and a cost, and closes the form', async () => {
+    vi.mocked(suggestReward).mockResolvedValue({ id: 2, name: 'Ice cream', emoji: '🍦', cost: 2, child_id: mia.id, child_name: 'Mia', created_at: '2026-01-05T09:00:00Z' })
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: '💡 Suggest a reward' }))
+    const dialog = screen.getByRole('dialog', { name: 'Suggest a reward' })
+    await userEvent.type(within(dialog).getByLabelText('Reward idea'), 'Ice cream')
+    await userEvent.click(within(dialog).getByRole('button', { name: /tap to change/ }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Pick an emoji' })).getByRole('button', { name: '🍦' }))
+    await userEvent.clear(within(dialog).getByLabelText('Cost in stars'))
+    await userEvent.type(within(dialog).getByLabelText('Cost in stars'), '2')
+    await userEvent.click(within(dialog).getByRole('button', { name: '💌 Send to my grown-up' }))
+    expect(suggestReward).toHaveBeenCalledWith({ name: 'Ice cream', emoji: '🍦', cost: 2 })
+    expect(await screen.findByRole('status')).toHaveTextContent('Sent to your parent for approval 💌')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps the reward idea open when it cannot be sent, and can be closed without sending', async () => {
+    vi.mocked(suggestReward).mockRejectedValueOnce(new Error("Can't reach the server. Check your connection and try again."))
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: '💡 Suggest a reward' }))
+    const dialog = screen.getByRole('dialog', { name: 'Suggest a reward' })
+    await userEvent.type(within(dialog).getByLabelText('Reward idea'), 'Ice cream')
+    await userEvent.click(within(dialog).getByRole('button', { name: '💌 Send to my grown-up' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the server")
+    expect(screen.getByRole('dialog', { name: 'Suggest a reward' })).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '💡 Suggest a reward' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Suggest a reward' })).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(suggestReward).toHaveBeenCalledTimes(1)
   })
 })

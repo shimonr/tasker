@@ -25,11 +25,11 @@ def test_upgrade_adds_missing_columns_and_wipes_plaintext_passwords():
     with legacy.begin() as conn:
         conn.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR, username VARCHAR, full_name VARCHAR, "
                           "hashed_password VARCHAR, role VARCHAR, display_password VARCHAR, created_at DATETIME)"))
-        conn.execute(text("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title VARCHAR, recurrence VARCHAR, status VARCHAR, created_by INTEGER)"))
+        conn.execute(text("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title VARCHAR, recurrence VARCHAR, status VARCHAR, created_by INTEGER, priority VARCHAR)"))
         conn.execute(text("CREATE TABLE task_assignments (id INTEGER PRIMARY KEY, task_id INTEGER, child_id INTEGER)"))
         conn.execute(text("CREATE TABLE task_occurrences (id INTEGER PRIMARY KEY, task_id INTEGER, occurrence_date DATETIME, status VARCHAR)"))
         conn.execute(text("INSERT INTO users (email, hashed_password, role, display_password) VALUES ('a@x.com', 'h', 'child', 'secret123')"))
-        conn.execute(text("INSERT INTO tasks (title, recurrence, status, created_by) VALUES ('daily', 'daily', 'pending', 1), ('once', NULL, 'pending', 1)"))
+        conn.execute(text("INSERT INTO tasks (title, recurrence, status, created_by, priority) VALUES ('daily', 'daily', 'pending', 1, 'High'), ('once', NULL, 'pending', 1, 'Medium')"))
 
     database.init_db(legacy)
     database.init_db(legacy)  # idempotent
@@ -40,6 +40,8 @@ def test_upgrade_adds_missing_columns_and_wipes_plaintext_passwords():
     with legacy.connect() as conn:
         assert conn.execute(text("SELECT display_password, token_version FROM users")).one() == (None, 0)
         assert conn.execute(text("SELECT title, task_type FROM tasks ORDER BY id")).all() == [("daily", "recurring"), ("once", "adhoc")]
+        # Old tasks keep the star count their priority used to earn.
+        assert conn.execute(text("SELECT title, stars FROM tasks ORDER BY id")).all() == [("daily", 3), ("once", 2)]
     assert "completion_events" in inspector.get_table_names()
 
 
@@ -116,7 +118,7 @@ def test_legacy_admin_is_migrated(db, client, monkeypatch):
 def test_health_and_security_headers(client, monkeypatch):
     monkeypatch.setenv("APP_ENV", "qa")
     response = client.get("/api/health")
-    assert response.json() == {"status": "ok", "version": "0.6.0", "environment": "qa"}
+    assert response.json() == {"status": "ok", "version": "0.7.0", "environment": "qa"}
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
 

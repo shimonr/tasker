@@ -17,15 +17,23 @@ export default function Navbar({ user, onLogout }: NavbarProps) {
             🎈
           </span>
           <div className="min-w-0">
-            <p className="truncate text-xs font-bold uppercase tracking-[0.2em] text-bubble-500 sm:text-sm">Family Task Adventure</p>
+            <p className="text-[11px] font-bold uppercase leading-tight tracking-[0.12em] text-bubble-500 sm:text-sm sm:tracking-[0.2em]">Family Task Adventure</p>
             <p className="truncate text-lg font-bold text-grape-900 sm:text-xl">
               {userName(user)} <span className="hidden text-sm font-semibold text-grape-400 sm:inline">· {ROLE_BADGE[user.role]}</span>
             </p>
           </div>
         </div>
-        <button onClick={onLogout} className="btn-ghost btn-sm shrink-0" aria-label="Log out">
-          👋 <span className="hidden sm:inline">Log out</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <a href={`${import.meta.env.BASE_URL}account`} className="btn-ghost btn-sm" aria-label="My account" title="My account">
+            👤 <span className="hidden sm:inline">Me</span>
+          </a>
+          <button type="button" onClick={() => window.location.reload()} className="btn-ghost btn-sm" aria-label="Refresh" title="Refresh the page">
+            🔄 <span className="hidden sm:inline">Refresh</span>
+          </button>
+          <button onClick={onLogout} className="btn-ghost btn-sm" aria-label="Log out">
+            👋 <span className="hidden sm:inline">Log out</span>
+          </button>
+        </div>
       </div>
     </header>
   )

@@ -25,6 +25,18 @@ BADGES = [
 # ---------------------------------------------------------------- users
 
 
+REWARD_BANK = (
+    ("Pizza night", "🍕", 5),
+    ("Movie night", "🎬", 3),
+    ("Extra screen hour", "📺", 2),
+    ("Ice cream", "🍦", 2),
+    ("Bakery morning", "🥐", 4),
+    ("Park trip", "🌳", 4),
+    ("Game time", "🎮", 3),
+    ("Baking together", "🧁", 3),
+    ("Sleep-in", "😴", 4),
+)
+
 TASK_BANK = (
     "Take out the garbage",
     "Unload the dishwasher",
@@ -122,6 +134,8 @@ def update_user(db: Session, user: models.User, user_update: schemas.UserUpdate)
 
 def update_profile(db: Session, user: models.User, profile: schemas.ProfileUpdate) -> models.User:
     for field, value in profile.model_dump(exclude_unset=True).items():
+        if value is None and field in ("email", "username"):  # a blank email or username keeps the current one
+            continue
         setattr(user, field, value)
     db.commit()
     db.refresh(user)
@@ -208,12 +222,6 @@ def get_family_by_code(db: Session, invite_code: str) -> Optional[models.Family]
     return db.query(models.Family).filter(models.Family.invite_code == invite_code.strip()).first()
 
 
-def regenerate_invite_code(db: Session, family: models.Family) -> str:
-    family.invite_code = new_invite_code()
-    db.commit()
-    return family.invite_code
-
-
 def family_members(db: Session, family_id: int) -> List[models.User]:
     return db.query(models.User).filter(models.User.family_id == family_id).order_by(models.User.created_at, models.User.id).all()
 
@@ -269,6 +277,7 @@ def create_task(db: Session, data: schemas.TaskCreate, creator_id: int) -> model
         # Default recurring tasks to the start of today so each period's chore is available all day.
         start_date=data.start_date or (utcnow().replace(hour=0, minute=0, second=0, microsecond=0) if recurring else None),
         priority=data.priority,
+        stars=data.stars or PRIORITY_STARS.get(data.priority, 1),
         recurrence=data.recurrence if recurring else None,
         task_type=data.task_type,
         requires_approval=data.requires_approval,
@@ -448,7 +457,7 @@ def _award(db: Session, child_id: int, task: models.Task) -> None:
             child_id=child_id,
             task_id=task.id,
             task_title=task.title,
-            stars=PRIORITY_STARS.get(task.priority, 1),
+            stars=task.stars,
             completed_at=utcnow(),
         )
     )

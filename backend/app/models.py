@@ -69,6 +69,7 @@ class User(Base):
     redemptions = relationship("Redemption", back_populates="child", cascade="all, delete-orphan")
     push_subscriptions = relationship("PushSubscription", cascade="all, delete-orphan")
     task_suggestions = relationship("TaskSuggestion", cascade="all, delete-orphan")
+    reward_suggestions = relationship("RewardSuggestion", cascade="all, delete-orphan")
 
     @property
     def family_name(self):
@@ -92,6 +93,8 @@ class Task(Base):
     task_type = Column(Enum(TaskType), nullable=False, default=TaskType.adhoc)
     # When true, a child's completion waits for a parent to approve it before stars are awarded.
     requires_approval = Column(Boolean, nullable=False, default=False)
+    # Gold stars a kid earns for finishing the mission: the reward size, and the shop currency.
+    stars = Column(Integer, nullable=False, default=1)
 
     creator = relationship("User", back_populates="tasks_created")
     assignments = relationship("TaskAssignment", back_populates="task", cascade="all, delete-orphan")
@@ -230,6 +233,26 @@ class TaskSuggestion(Base):
     child_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    child = relationship("User")
+
+    @property
+    def child_name(self):
+        return self.child.full_name or self.child.username
+
+
+class RewardSuggestion(Base):
+    """A reward a kid wants in the shop. A parent adds it to the shop (approve) or declines it."""
+
+    __tablename__ = "reward_suggestions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    family_id = Column(Integer, ForeignKey("families.id"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    emoji = Column(String(8), nullable=True)
+    cost = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     child = relationship("User")

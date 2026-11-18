@@ -13,8 +13,9 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 const setup = (editing = null as Parameters<typeof TaskForm>[0]['editing'], kids = [mia, leo]) => {
   const onSubmit = vi.fn().mockResolvedValue(true)
   const onCancel = vi.fn()
-  render(<TaskForm kids={kids} editing={editing} onSubmit={onSubmit} onCancel={onCancel} />)
-  return { onSubmit, onCancel }
+  const onAddKid = vi.fn()
+  render(<TaskForm kids={kids} editing={editing} onSubmit={onSubmit} onCancel={onCancel} onAddKid={onAddKid} />)
+  return { onSubmit, onCancel, onAddKid }
 }
 
 const future = () => toDateInput(new Date(Date.now() + 3 * 86400000).toISOString())
@@ -38,7 +39,7 @@ describe('TaskForm', () => {
 
   it('hides the ideas when the bank is empty or cannot be loaded', async () => {
     vi.mocked(fetchTaskBank).mockResolvedValueOnce([])
-    const { unmount } = render(<TaskForm kids={[mia]} editing={null} onSubmit={vi.fn()} onCancel={vi.fn()} />)
+    const { unmount } = render(<TaskForm kids={[mia]} editing={null} onSubmit={vi.fn()} onCancel={vi.fn()} onAddKid={vi.fn()} />)
     await settle()
     expect(screen.queryByRole('group', { name: 'Task ideas' })).not.toBeInTheDocument()
     unmount()
@@ -68,6 +69,7 @@ describe('TaskForm', () => {
       title: 'Feed cat',
       description: 'Twice',
       priority: 'High',
+      stars: 3,
       task_type: 'adhoc',
       assignee_ids: [mia.id],
       due_date: fromDateInput(future()),
@@ -166,8 +168,45 @@ describe('TaskForm', () => {
     expect(screen.getByLabelText(/Taking turns/)).toBeChecked()
   })
 
-  it('explains when there are no kid accounts', () => {
-    setup(null, [])
-    expect(screen.getByText(/No kid accounts yet/)).toBeInTheDocument()
+  it('asks for a kid first when there are none, and cannot be saved until there is one', async () => {
+    const { onSubmit, onAddKid } = setup(null, [])
+    expect(screen.getByText('Add a kid first, then you can give them missions 🧒')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Task name'), 'Feed cat')
+    expect(screen.getByRole('button', { name: '✨ Create task' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: '➕ Add a kid' }))
+    expect(onAddKid).toHaveBeenCalledTimes(1)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('shows no kid notice once there are kids', () => {
+    setup()
+    expect(screen.queryByText(/Add a kid first/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '✨ Create task' })).toBeEnabled()
+  })
+
+  it('defaults the reward size from the priority until a size is picked', async () => {
+    const { onSubmit } = setup()
+    expect(screen.getByLabelText('⭐ 2')).toBeChecked()
+    await userEvent.click(screen.getByLabelText('🔥 High'))
+    expect(screen.getByLabelText('⭐ 3')).toBeChecked()
+    await userEvent.click(screen.getByLabelText('🌱 Low'))
+    expect(screen.getByLabelText('⭐ 1')).toBeChecked()
+
+    await userEvent.click(screen.getByLabelText('⭐ 7'))
+    await userEvent.click(screen.getByLabelText('🔥 High'))
+    expect(screen.getByLabelText('⭐ 7')).toBeChecked()
+    await userEvent.type(screen.getByLabelText('Task name'), 'Mow lawn')
+    await userEvent.type(screen.getByLabelText('Due date'), future())
+    await userEvent.click(screen.getByLabelText(/Mia/))
+    await userEvent.click(screen.getByRole('button', { name: '✨ Create task' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ priority: 'High', stars: 7 }))
+  })
+
+  it('shows the saved reward size when editing, and the priority default for older tasks', () => {
+    const { unmount } = render(<TaskForm kids={[mia]} editing={task({ stars: 5 })} onSubmit={vi.fn()} onCancel={vi.fn()} onAddKid={vi.fn()} />)
+    expect(screen.getByLabelText('⭐ 5')).toBeChecked()
+    unmount()
+    setup(task({ priority: 'Low', assignments: [assignment(mia.id)] }))
+    expect(screen.getByLabelText('⭐ 1')).toBeChecked()
   })
 })

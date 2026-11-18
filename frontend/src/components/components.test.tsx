@@ -83,6 +83,17 @@ describe('small components', () => {
     expect(onLogout).toHaveBeenCalled()
   })
 
+  it('Navbar links to my account and reloads the page on refresh', async () => {
+    const reload = vi.fn()
+    const { location } = window
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...location, reload } })
+    render(<Navbar user={mia} onLogout={vi.fn()} />)
+    expect(screen.getByRole('link', { name: 'My account' })).toHaveAttribute('href', '/account')
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+    Object.defineProperty(window, 'location', { configurable: true, value: location })
+  })
+
   it('Confetti renders decorative pieces', () => {
     render(<Confetti />)
     expect(screen.getByTestId('confetti').children).toHaveLength(36)

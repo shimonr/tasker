@@ -61,6 +61,23 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Welcome back! 👋' })).toBeInTheDocument()
   })
 
+  it('opens my account from any role, and asks signed-out visitors to log in first', async () => {
+    localStorage.setItem(TOKEN_KEY, 'saved')
+    vi.mocked(getMe).mockResolvedValue(mia)
+    visit('/account')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: '👤 My account' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/account')
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
+  })
+
+  it('sends signed-out visitors from my account to the log-in page', async () => {
+    visit('/account')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Welcome back! 👋' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+  })
+
   it('keeps users on pages for their own role', async () => {
     localStorage.setItem(TOKEN_KEY, 'saved')
     vi.mocked(getMe).mockResolvedValue(admin)

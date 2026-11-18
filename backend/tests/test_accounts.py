@@ -16,7 +16,7 @@ def create_kid_without_email(client, family, full_name="Dan", username="dan"):
 
 
 def invite_code(client, family):
-    return client.post("/api/family/invite-code", headers=family["parent_h"]).json()["invite_code"]
+    return client.get("/api/family", headers=family["parent_h"]).json()["invite_code"]
 
 
 def email_sends(sent_emails):

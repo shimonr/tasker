@@ -70,6 +70,26 @@ describe('WeekChart', () => {
     print.mockRestore()
   })
 
+  it('shows each mission’s stars from its priority, and none when it has no priority', async () => {
+    const week = weekFrom('2026-11-16')
+    week.days[2].items = [
+      { task_id: 5, occurrence_id: null, title: 'Feed fish', priority: 'High', child_id: 2, child_name: 'Mia', status: 'pending', awaiting_approval: false },
+      { task_id: 6, occurrence_id: null, title: 'Trash', priority: null, child_id: 3, child_name: 'leo', status: 'pending', awaiting_approval: false },
+    ]
+    vi.mocked(fetchWeek).mockResolvedValue(week)
+    render(<WeekChart version={0} />)
+    expect(await screen.findByText('Feed fish')).toBeInTheDocument()
+    expect(screen.getByText('Feed fish').closest('li')).toHaveTextContent('⭐⭐⭐')
+    expect(screen.getByText('Trash').closest('li')).not.toHaveTextContent('⭐')
+  })
+
+  it('says there are no missions instead of seven empty days when the week is empty', async () => {
+    vi.mocked(fetchWeek).mockResolvedValue(weekFrom('2026-11-16'))
+    render(<WeekChart version={0} />)
+    expect(await screen.findByText('No missions this week')).toBeInTheDocument()
+    expect(screen.queryByText('Free day 🎈')).not.toBeInTheDocument()
+  })
+
   it('explains when the week cannot be loaded', async () => {
     vi.mocked(fetchWeek).mockRejectedValue(new Error("Can't reach the server. Check your connection and try again."))
     render(<WeekChart version={0} />)

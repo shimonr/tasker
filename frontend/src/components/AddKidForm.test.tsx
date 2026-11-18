@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AddKidForm from './AddKidForm'
 
@@ -9,7 +9,8 @@ describe('AddKidForm', () => {
     await userEvent.type(screen.getByLabelText('Full name'), 'Leo Lion')
     await userEvent.type(screen.getByLabelText('Email'), 'leo@example.com')
     await userEvent.type(screen.getByLabelText('Password (8+ characters)'), 'long-password')
-    await userEvent.click(screen.getByLabelText('🦁'))
+    await userEvent.click(screen.getByRole('button', { name: /Avatar/ }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Pick an avatar' })).getByRole('button', { name: '🦁' }))
     await userEvent.click(screen.getByRole('button', { name: '✨ Add kid' }))
     expect(onSubmit).toHaveBeenCalledWith({
       full_name: 'Leo Lion',
@@ -28,7 +29,8 @@ describe('AddKidForm', () => {
     await userEvent.type(screen.getByLabelText('Email'), 'mia@example.com')
     await userEvent.type(screen.getByLabelText('Username (optional)'), 'mia')
     await userEvent.type(screen.getByLabelText('Password (8+ characters)'), 'long-password')
-    await userEvent.click(screen.getByLabelText('🦄'))
+    await userEvent.click(screen.getByRole('button', { name: /Avatar/ }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Pick an avatar' })).getByRole('button', { name: '🦄' }))
     await userEvent.click(screen.getByRole('button', { name: '✨ Add kid' }))
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ username: 'mia', avatar: '🦄' }))
   })

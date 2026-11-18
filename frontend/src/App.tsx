@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { getMe, login, setAuthToken, setUnauthorizedHandler } from './api'
 import type { User, UserRole } from './types'
 import { homeFor } from './lib/tasks'
+import AccountPage from './pages/AccountPage'
 import AdminPage from './pages/AdminPage'
 import ChildDashboard from './pages/ChildDashboard'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
@@ -99,6 +100,10 @@ export default function App() {
         <Route path="/parent" element={page('parent')} />
         <Route path="/child" element={page('child')} />
         <Route path="/admin" element={page('admin')} />
+        <Route
+          path="/account"
+          element={user ? <AccountPage user={user} onLogout={handleLogout} onUserChange={setUser} onNewToken={storeToken} /> : <Navigate to="/login" replace />}
+        />
         <Route path="*" element={<Navigate to={user ? homeFor(user.role) : '/login'} replace />} />
       </Routes>
     </BrowserRouter>

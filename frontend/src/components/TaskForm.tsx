@@ -8,10 +8,13 @@ interface TaskFormProps {
   editing: Task | null
   onSubmit: (input: TaskInput) => Promise<unknown>
   onCancel: () => void
+  onAddKid: () => void
 }
 
+const REWARD_SIZES = Array.from({ length: 10 }, (_, i) => i + 1)
+
 /** Create or edit a task. Remount with a new `key` to reset it for a different task. */
-export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskFormProps) {
+export default function TaskForm({ kids, editing, onSubmit, onCancel, onAddKid }: TaskFormProps) {
   const initialDue = editing?.due_date ? toDateInput(editing.due_date) : ''
   const [taskType, setTaskType] = useState<TaskType>(editing?.task_type ?? 'adhoc')
   const [title, setTitle] = useState(editing?.title ?? '')
@@ -20,6 +23,9 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskForm
   const [startDate, setStartDate] = useState(editing?.start_date ? toDateInput(editing.start_date) : todayInput())
   const [recurrence, setRecurrence] = useState<Recurrence>(editing?.recurrence ?? 'daily')
   const [priority, setPriority] = useState<Priority>((editing?.priority as Priority) ?? 'Medium')
+  // null means "not picked yet": the reward size follows the priority.
+  const [starsPick, setStarsPick] = useState<number | null>(editing?.stars ?? null)
+  const stars = starsPick ?? PRIORITY[priority].stars
   const [childIds, setChildIds] = useState<number[]>(editing?.assignments.map((a) => a.child_id) ?? [])
   const [needsApproval, setNeedsApproval] = useState(editing?.requires_approval ?? false)
   const [ideas, setIdeas] = useState<string[]>([])
@@ -51,6 +57,7 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskForm
       title,
       description,
       priority,
+      stars,
       task_type: taskType,
       assignee_ids: childIds,
       due_date: taskType === 'adhoc' ? fromDateInput(dueDate) : undefined,
@@ -63,6 +70,15 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskForm
 
   return (
     <form className="space-y-5" onSubmit={handleSubmit} aria-label={editing ? 'Edit task' : 'New task'}>
+      {kids.length === 0 && (
+        <div className="flex flex-col gap-3 rounded-3xl bg-sunny-100 px-4 py-3 text-grape-900 sm:flex-row sm:items-center sm:justify-between">
+          <p className="font-bold">Add a kid first, then you can give them missions 🧒</p>
+          <button type="button" className="btn-success btn-sm shrink-0" onClick={onAddKid}>
+            ➕ Add a kid
+          </button>
+        </div>
+      )}
+
       <fieldset>
         <legend className="label">What kind of task?</legend>
         <div className="grid grid-cols-3 gap-2">
@@ -152,9 +168,22 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskForm
       </fieldset>
 
       <fieldset>
+        <legend className="label">⭐ Reward size</legend>
+        <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+          {REWARD_SIZES.map((value) => (
+            <label key={value} className="choice !px-0 text-sm">
+              <input type="radio" name="stars" className="sr-only" checked={stars === value} onChange={() => setStarsPick(value)} />
+              ⭐ {value}
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-sm text-grape-700">Gold stars the kid earns for finishing it. Kids spend them in the shop.</p>
+      </fieldset>
+
+      <fieldset>
         <legend className="label">Who's doing it?</legend>
         {kids.length === 0 ? (
-          <p className="rounded-2xl bg-grape-50 px-4 py-3 text-grape-700">No kid accounts yet. Ask your admin to add some!</p>
+          <p className="rounded-2xl bg-grape-50 px-4 py-3 text-grape-700">Nobody to pick yet.</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {kids.map((kid) => (
@@ -179,7 +208,7 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskForm
       )}
 
       <div className="flex flex-col gap-2 sm:flex-row">
-        <button type="submit" disabled={saving} className="btn-primary flex-1">
+        <button type="submit" disabled={saving || kids.length === 0} className="btn-primary flex-1">
           {editing ? '💾 Save changes' : '✨ Create task'}
         </button>
         <button type="button" onClick={onCancel} className="btn-ghost">

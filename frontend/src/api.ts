@@ -6,6 +6,7 @@ import type {
   JoinInput,
   Message,
   NewChild,
+  NewParent,
   NewUser,
   Occurrence,
   ParentStats,
@@ -14,7 +15,10 @@ import type {
   PushSubscriptionInput,
   Redemption,
   Reward,
+  RewardIdea,
   RewardInput,
+  RewardSuggestion,
+  RewardSuggestionInput,
   RewardUpdate,
   SignupInput,
   StatusLog,
@@ -108,9 +112,11 @@ export const resetPassword = (email: string, password: string) =>
   data(api.post('/admin/reset-password', { email, new_password: password }))
 
 export const fetchFamily = () => data<FamilyView>(api.get('/family'))
-export const createInviteCode = () => data<{ invite_code: string }>(api.post('/family/invite-code'))
 export const fetchChildren = () => data<User[]>(api.get('/parent/children'))
 export const createChild = (child: NewChild) => data<User>(api.post('/parent/children', child))
+export const createParent = (parent: NewParent) => data<User>(api.post('/parent/parents', parent))
+export const updateMember = (memberId: number, member: ProfileUpdate) => data<User>(api.put(`/parent/members/${memberId}`, member))
+export const deleteMember = (memberId: number) => data<Message>(api.delete(`/parent/members/${memberId}`))
 export const fetchParentTasks = () => data<Task[]>(api.get('/parent/tasks'))
 export const fetchStats = () => data<ParentStats>(api.get('/parent/tasks/stats'))
 export const createTask = (task: TaskInput) => data<Task>(api.post('/parent/tasks', task))
@@ -130,6 +136,11 @@ export const fetchRewards = () => data<Reward[]>(api.get('/parent/rewards'))
 export const createReward = (reward: RewardInput) => data<Reward>(api.post('/parent/rewards', reward))
 export const updateReward = (rewardId: number, reward: RewardUpdate) => data<Reward>(api.put(`/parent/rewards/${rewardId}`, reward))
 export const deleteReward = (rewardId: number) => data(api.delete(`/parent/rewards/${rewardId}`))
+export const fetchRewardBank = () => data<RewardIdea[]>(api.get('/parent/reward-bank'))
+export const fetchRewardSuggestions = () => data<RewardSuggestion[]>(api.get('/parent/reward-suggestions'))
+export const approveRewardSuggestion = (suggestionId: number, cost: number) =>
+  data<Reward>(api.post(`/parent/reward-suggestions/${suggestionId}/approve`, { cost }))
+export const declineRewardSuggestion = (suggestionId: number) => data<Message>(api.post(`/parent/reward-suggestions/${suggestionId}/decline`))
 export const fetchRedemptions = () => data<Redemption[]>(api.get('/parent/redemptions'))
 export const fulfillRedemption = (redemptionId: number) => data<Redemption>(api.post(`/parent/redemptions/${redemptionId}/fulfill`))
 export const fetchAdminFamilies = () => data<FamilySummary[]>(api.get('/admin/families'))
@@ -146,6 +157,7 @@ export const fetchChildRewards = () => data<Reward[]>(api.get('/child/rewards'))
 export const redeemReward = (rewardId: number) => data<Redemption>(api.post(`/child/rewards/${rewardId}/redeem`))
 export const fetchChildRedemptions = () => data<Redemption[]>(api.get('/child/redemptions'))
 export const suggestMission = (suggestion: SuggestionInput) => data<Suggestion>(api.post('/child/suggestions', suggestion))
+export const suggestReward = (suggestion: RewardSuggestionInput) => data<RewardSuggestion>(api.post('/child/reward-suggestions', suggestion))
 
 export const fetchPushConfig = () => data<PushConfig>(api.get('/push/config'))
 export const subscribePush = (subscription: PushSubscriptionInput) => data<Message>(api.post('/me/push-subscriptions', subscription))

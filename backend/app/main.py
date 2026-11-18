@@ -336,9 +336,22 @@ def change_password(body: schemas.PasswordChange, current_user: models.User = De
     return token_for(current_user)
 
 
+def change_profile(background: BackgroundTasks, db: Session, user: models.User, changes: schemas.ProfileUpdate) -> models.User:
+    """Save profile changes. A parent's new email must be confirmed again before they can sign in with it."""
+    if crud.find_identity_conflict(db, changes.email, changes.username, exclude_id=user.id):
+        raise HTTPException(status_code=400, detail="Email or username already registered")
+    email_changed = bool(changes.email) and changes.email != user.email
+    user = crud.update_profile(db, user, changes)
+    if email_changed and user.role == models.UserRole.parent:
+        user.email_verified = False
+        db.commit()
+        background.add_task(mailer.send_verification, user.email, user.full_name, auth.create_verify_token(user.id, user.token_version))
+    return user
+
+
 @app.put("/api/me/profile", response_model=schemas.UserRead)
-def update_profile(profile: schemas.ProfileUpdate, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
-    return crud.update_profile(db, current_user, profile)
+def update_profile(background: BackgroundTasks, profile: schemas.ProfileUpdate, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    return change_profile(background, db, current_user, profile)
 
 
 # ---------------------------------------------------------------- family
@@ -350,9 +363,6 @@ def read_family(current_user: models.User = Depends(Parent), db: Session = Depen
     return {"id": family.id, "name": family.name, "invite_code": family.invite_code, "members": crud.family_members(db, family.id)}
 
 
-@app.post("/api/family/invite-code", response_model=schemas.InviteCode)
-def new_invite_code(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
-    return {"invite_code": crud.regenerate_invite_code(db, crud.get_family(db, current_user.family_id))}
 
 
 # ---------------------------------------------------------------- admin
@@ -452,6 +462,8 @@ def create_child(child_in: schemas.ChildCreate, background: BackgroundTasks, cur
 
 @app.post("/api/parent/tasks", response_model=schemas.TaskRead)
 def create_task(task_in: schemas.TaskCreate, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    if not crud.get_children(db, current_user.family_id):
+        raise HTTPException(status_code=400, detail="Add a kid before creating missions.")
     validate_task(db, task_in.task_type, task_in.recurrence, task_in.assignee_ids, current_user.family_id)
     task = crud.create_task(db, task_in, current_user.id)
     notify_assigned(background, db, [a.child_id for a in task.assignments if a.is_active], task, current_user)
@@ -545,6 +557,44 @@ def parent_week(start: date | None = None, current_user: models.User = Depends(P
 
 
 # ---------------------------------------------------------------- parent: rewards
+
+
+def owned_member(db: Session, member_id: int, parent: models.User) -> models.User:
+    """Another member of the parent's family. Admins and the parent themself are not managed here."""
+    member = crud.get_user(db, member_id)
+    if not member or member.family_id != parent.family_id or member.role == models.UserRole.admin or member.id == parent.id:
+        raise not_found("Member not found")
+    return member
+
+
+@app.post("/api/parent/parents", response_model=schemas.UserRead)
+def add_parent(body: schemas.ParentCreate, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    if crud.find_identity_conflict(db, body.email, body.username):
+        raise HTTPException(status_code=400, detail="Email or username already registered")
+    parent = crud.add_user(
+        db,
+        email=body.email,
+        username=body.username,
+        full_name=body.full_name,
+        password=body.password,
+        role=models.UserRole.parent,
+        family_id=current_user.family_id,
+        avatar=body.avatar,
+        email_verified=False,
+    )
+    background.add_task(mailer.send_verification, parent.email, parent.full_name, auth.create_verify_token(parent.id, parent.token_version))
+    return parent
+
+
+@app.put("/api/parent/members/{member_id}", response_model=schemas.UserRead)
+def update_member(member_id: int, background: BackgroundTasks, changes: schemas.ProfileUpdate, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return change_profile(background, db, owned_member(db, member_id, current_user), changes)
+
+
+@app.delete("/api/parent/members/{member_id}", response_model=schemas.Message)
+def remove_member(member_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    crud.delete_user(db, owned_member(db, member_id, current_user))
+    return {"message": "Family member removed."}
 
 
 @app.get("/api/parent/rewards", response_model=list[schemas.RewardRead])
@@ -793,3 +843,50 @@ def decline_suggestion(suggestion_id: int, current_user: models.User = Depends(P
     db.delete(owned_suggestion(db, suggestion_id, current_user))
     db.commit()
     return {"message": "Idea declined."}
+
+
+# ---------------------------------------------------------------- reward ideas and kids' reward suggestions
+
+
+@app.get("/api/parent/reward-bank", response_model=list[schemas.RewardIdea])
+def reward_bank(_: models.User = Depends(Parent)):
+    return [{"name": name, "emoji": emoji, "cost": cost} for name, emoji, cost in crud.REWARD_BANK]
+
+
+@app.post("/api/child/reward-suggestions", response_model=schemas.RewardSuggestionRead)
+def suggest_reward(body: schemas.RewardSuggestionIn, background: BackgroundTasks, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    suggestion = models.RewardSuggestion(family_id=current_user.family_id, child_id=current_user.id, name=body.name, emoji=body.emoji, cost=body.cost)
+    db.add(suggestion)
+    db.commit()
+    db.refresh(suggestion)
+    for parent in crud.family_parents(db, current_user.family_id):
+        background.add_task(push.notify, parent.id, "New reward idea! 🎁", f"{crud.display_name(current_user)} wants: {body.name}", "/parent")
+    return suggestion
+
+
+@app.get("/api/parent/reward-suggestions", response_model=list[schemas.RewardSuggestionRead])
+def list_reward_suggestions(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return db.query(models.RewardSuggestion).filter(models.RewardSuggestion.family_id == current_user.family_id).order_by(models.RewardSuggestion.created_at.desc()).all()
+
+
+def owned_reward_suggestion(db: Session, suggestion_id: int, parent: models.User) -> models.RewardSuggestion:
+    suggestion = db.get(models.RewardSuggestion, suggestion_id)
+    if not suggestion or suggestion.family_id != parent.family_id:
+        raise not_found("Reward idea not found")
+    return suggestion
+
+
+@app.post("/api/parent/reward-suggestions/{suggestion_id}/approve", response_model=schemas.RewardRead)
+def approve_reward_suggestion(suggestion_id: int, body: schemas.RewardApprove | None = None, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    suggestion = owned_reward_suggestion(db, suggestion_id, current_user)
+    reward = crud.create_reward(db, current_user.family_id, schemas.RewardCreate(name=suggestion.name, emoji=suggestion.emoji, cost=(body and body.cost) or suggestion.cost))
+    db.delete(suggestion)
+    db.commit()
+    return reward
+
+
+@app.post("/api/parent/reward-suggestions/{suggestion_id}/decline", response_model=schemas.Message)
+def decline_reward_suggestion(suggestion_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    db.delete(owned_reward_suggestion(db, suggestion_id, current_user))
+    db.commit()
+    return {"message": "Reward idea declined."}

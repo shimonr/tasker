@@ -3,12 +3,13 @@ import userEvent from '@testing-library/user-event'
 import {
   advanceTask,
   approveOccurrence,
+  approveRewardSuggestion,
   approveSuggestion,
   approveTask,
   createChild,
-  createInviteCode,
   createReward,
   createTask,
+  declineRewardSuggestion,
   declineSuggestion,
   deleteReward,
   deleteTask,
@@ -17,7 +18,9 @@ import {
   fetchParentTasks,
   fetchPushConfig,
   fetchRedemptions,
+  fetchRewardBank,
   fetchRewards,
+  fetchRewardSuggestions,
   fetchStats,
   fetchSuggestions,
   fetchTaskBank,
@@ -32,7 +35,7 @@ import {
   updateTaskStatus,
 } from '../api'
 import ParentDashboard from './ParentDashboard'
-import type { FamilyView, ParentStats, Suggestion, WeekView } from '../types'
+import type { FamilyView, ParentStats, RewardSuggestion, Suggestion, WeekView } from '../types'
 import { assignment, leo, mia, occurrence, parent, recurringTask, redemption, reward, rotatingTask, task } from '../test/fixtures'
 
 vi.mock('../api', () => ({
@@ -40,7 +43,8 @@ vi.mock('../api', () => ({
   approveOccurrence: vi.fn(),
   approveTask: vi.fn(),
   createChild: vi.fn(),
-  createInviteCode: vi.fn(),
+  deleteMember: vi.fn(),
+  updateMember: vi.fn(),
   createReward: vi.fn(),
   createTask: vi.fn(),
   deleteReward: vi.fn(),
@@ -58,6 +62,10 @@ vi.mock('../api', () => ({
   fetchTaskBank: vi.fn(),
   approveSuggestion: vi.fn(),
   declineSuggestion: vi.fn(),
+  fetchRewardBank: vi.fn(),
+  fetchRewardSuggestions: vi.fn(),
+  approveRewardSuggestion: vi.fn(),
+  declineRewardSuggestion: vi.fn(),
   fetchTaskLogs: vi.fn(),
   fetchWeek: vi.fn(),
   fulfillRedemption: vi.fn(),
@@ -107,15 +115,18 @@ describe('ParentDashboard', () => {
     vi.mocked(fetchPushConfig).mockResolvedValue({ public_key: null })
     vi.mocked(fetchSuggestions).mockResolvedValue([])
     vi.mocked(fetchTaskBank).mockResolvedValue([])
+    vi.mocked(fetchRewardBank).mockResolvedValue([])
+    vi.mocked(fetchRewardSuggestions).mockResolvedValue([])
     for (const fn of [
       advanceTask,
       approveOccurrence,
+      approveRewardSuggestion,
       approveSuggestion,
       approveTask,
       createChild,
-      createInviteCode,
       createReward,
       createTask,
+      declineRewardSuggestion,
       declineSuggestion,
       deleteReward,
       deleteTask,
@@ -155,8 +166,8 @@ describe('ParentDashboard', () => {
 
   it('filters tasks by kid', async () => {
     await renderDashboard()
-    await userEvent.click(screen.getByRole('button', { name: /leo/ }))
-    expect(screen.getByRole('button', { name: /leo/ })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: '🦁 leo' }))
+    expect(screen.getByRole('button', { name: '🦁 leo' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('heading', { name: 'Tidy room' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Trash' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '🌈 Everyone' }))
@@ -171,7 +182,7 @@ describe('ParentDashboard', () => {
     await userEvent.type(within(form).getByLabelText('Due date'), '2099-01-01')
     await userEvent.click(within(form).getByLabelText(/Mia/))
     await userEvent.click(within(form).getByRole('button', { name: '✨ Create task' }))
-    expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Walk dog', assignee_ids: [mia.id] }))
+    expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Walk dog', assignee_ids: [mia.id], stars: 2 }))
     expect(await screen.findByRole('status')).toHaveTextContent('Task created!')
     expect(screen.queryByRole('form', { name: 'New task' })).not.toBeInTheDocument()
   })
@@ -237,15 +248,14 @@ describe('ParentDashboard', () => {
     await renderDashboard()
     expect(screen.getByRole('heading', { name: '🏠 The Riveras' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveValue(`${window.location.origin}/join?code=ABC123`)
-    const members = screen.getByRole('list', { name: 'Family members' })
-    expect(within(members).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      '🐼Mom Rivera🦸 Parent',
-      '🐸Mia🌟 Kid',
-      '🦁leo🌟 Kid',
-    ])
+    const members = within(screen.getByRole('list', { name: 'Family members' })).getAllByRole('listitem')
+    expect(members).toHaveLength(3)
+    expect(members[0]).toHaveTextContent('🐼Mom Rivera')
+    expect(members[1]).toHaveTextContent('🐸Mia')
+    expect(members[2]).toHaveTextContent('🦁leo')
   })
 
-  it('copies the invite link and makes a new invite code', async () => {
+  it('copies the invite link without any way to make a new code', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     await renderDashboard()
@@ -256,12 +266,7 @@ describe('ParentDashboard', () => {
     writeText.mockRejectedValueOnce(new Error('denied'))
     await userEvent.click(screen.getByRole('button', { name: '📋 Copy link' }))
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't copy it")
-
-    vi.mocked(fetchFamily).mockResolvedValue({ ...family, invite_code: 'NEW999' })
-    await userEvent.click(screen.getByRole('button', { name: '🎟️ New invite code' }))
-    expect(createInviteCode).toHaveBeenCalledTimes(1)
-    expect(await screen.findByRole('status')).toHaveTextContent('New invite code ready!')
-    expect(await screen.findByDisplayValue(/code=NEW999/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /invite code/i })).not.toBeInTheDocument()
   })
 
   it('adds a kid with an avatar and colour, then closes the form', async () => {
@@ -272,7 +277,8 @@ describe('ParentDashboard', () => {
     await userEvent.type(within(form).getByLabelText('Email'), 'zoe@example.com')
     await userEvent.type(within(form).getByLabelText('Password (8+ characters)'), 'long-password')
     expect(within(form).getByText(/Without an email, Mom's email gets the account welcome/)).toBeInTheDocument()
-    await userEvent.click(within(form).getByLabelText('🐙'))
+    await userEvent.click(within(form).getByRole('button', { name: /Avatar/ }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Pick an avatar' })).getByRole('button', { name: '🐙' }))
     await userEvent.click(within(form).getByRole('button', { name: '✨ Add kid' }))
     expect(createChild).toHaveBeenCalledWith({
       full_name: 'Zoe Rivera',
@@ -357,6 +363,7 @@ describe('ParentDashboard', () => {
     await renderDashboard()
     expect(screen.queryByRole('region', { name: /Waiting for your yes/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
   })
 
   it('lists mission ideas from kids, then approves one and declines another', async () => {
@@ -402,6 +409,58 @@ describe('ParentDashboard', () => {
     await userEvent.click(screen.getByRole('button', { name: '✅ Fulfill' }))
     expect(fulfillRedemption).toHaveBeenCalledWith(4)
     expect(await screen.findByRole('status')).toHaveTextContent('Handed over! 🎁')
+  })
+
+  it('asks for a kid before a mission can be made, and opens the add-a-kid form from there', async () => {
+    vi.mocked(fetchChildren).mockResolvedValue([])
+    await renderDashboard()
+    await userEvent.click(screen.getByRole('button', { name: '➕ New task' }))
+    const form = screen.getByRole('form', { name: 'New task' })
+    expect(within(form).getByText('Add a kid first, then you can give them missions 🧒')).toBeInTheDocument()
+    expect(within(form).getByRole('button', { name: '✨ Create task' })).toBeDisabled()
+    await userEvent.click(within(form).getByRole('button', { name: '➕ Add a kid' }))
+    expect(screen.getByRole('form', { name: 'Add a kid' })).toBeInTheDocument()
+  })
+
+  it('shows the kid-first message from the server when a mission is saved with no kids', async () => {
+    vi.mocked(createTask).mockRejectedValueOnce(new Error('Add a kid before creating missions.'))
+    await renderDashboard()
+    await userEvent.click(screen.getByRole('button', { name: '➕ New task' }))
+    const form = screen.getByRole('form', { name: 'New task' })
+    await userEvent.type(within(form).getByLabelText('Task name'), 'Walk dog')
+    await userEvent.type(within(form).getByLabelText('Due date'), '2099-01-01')
+    await userEvent.click(within(form).getByLabelText(/Mia/))
+    await userEvent.click(within(form).getByRole('button', { name: '✨ Create task' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Add a kid before creating missions.')
+    expect(screen.getByRole('form', { name: 'New task' })).toBeInTheDocument()
+  })
+
+  it('lists reward ideas from kids, adds one to the shop, then declines another', async () => {
+    const ideas: RewardSuggestion[] = [
+      { id: 11, name: 'Ice cream', emoji: '🍦', cost: 2, child_id: mia.id, child_name: 'Mia', created_at: '2026-01-05T09:00:00Z' },
+      { id: 12, name: 'Movie night', emoji: null, cost: 3, child_id: leo.id, child_name: 'leo', created_at: '2026-01-04T09:00:00Z' },
+    ]
+    vi.mocked(fetchRewardSuggestions).mockResolvedValue(ideas)
+    vi.mocked(approveRewardSuggestion).mockResolvedValue(reward({ id: 5, name: 'Ice cream', cost: 2 }))
+    await renderDashboard()
+    const inbox = screen.getByRole('region', { name: /Reward ideas from your kids \(2\)/ })
+    const items = within(inbox).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('Ice creamMia suggests it · ⭐ 2 stars')
+    expect(items[1]).toHaveTextContent('Movie nightleo suggests it · ⭐ 3 stars')
+
+    vi.mocked(fetchRewardSuggestions).mockResolvedValue([ideas[1]])
+    vi.mocked(fetchRewards).mockResolvedValue([reward(), reward({ id: 5, name: 'Ice cream', cost: 2 })])
+    await userEvent.click(within(items[0]).getByRole('button', { name: '✅ Add to shop' }))
+    expect(approveRewardSuggestion).toHaveBeenCalledWith(11, 2)
+    expect(await screen.findByRole('status')).toHaveTextContent('Added to the shop! 🎁')
+    expect(fetchRewards).toHaveBeenCalledTimes(2)
+    expect(await screen.findByRole('region', { name: /Reward ideas from your kids \(1\)/ })).toBeInTheDocument()
+
+    vi.mocked(fetchRewardSuggestions).mockResolvedValue([])
+    await userEvent.click(within(screen.getByRole('region', { name: /Reward ideas from your kids/ })).getByRole('button', { name: '✖️ Decline' }))
+    expect(declineRewardSuggestion).toHaveBeenCalledWith(12)
+    expect(await screen.findByText(/Reward idea declined/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
   })
 
   it('shows the week chart for the family', async () => {

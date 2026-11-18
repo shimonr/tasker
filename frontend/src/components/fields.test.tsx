@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import EmojiPicker, { AVATAR_GROUPS, AVATARS, DEFAULT_AVATAR } from './EmojiPicker'
@@ -34,26 +34,47 @@ describe('FormField and ColorField', () => {
 })
 
 describe('EmojiPicker', () => {
-  it('shows the chosen avatar and reports a new pick', async () => {
-    const onChange = vi.fn()
-    render(<EmojiPicker value="🦊" onChange={onChange} />)
-    expect(screen.getByLabelText('🦊')).toBeChecked()
-    expect(screen.getByLabelText('🐼')).not.toBeChecked()
-    await userEvent.click(screen.getByLabelText('🦄'))
-    expect(onChange).toHaveBeenCalledWith('🦄')
+  it('labels the field and its dialog with the given label', async () => {
+    render(<EmojiPicker value="🎬" onChange={vi.fn()} label="Emoji" />)
+    expect(screen.getByText('Emoji')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Emoji 🎬, tap to change' }))
+    expect(screen.getByRole('dialog', { name: 'Pick an emoji' })).toBeInTheDocument()
   })
 
-  it('offers a large set of avatars, grouped by theme', () => {
+  it('shows the chosen avatar as one button and reports a new pick from the grid', async () => {
+    const onChange = vi.fn()
+    render(<EmojiPicker value="🦊" onChange={onChange} />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Avatar 🦊, tap to change' }))
+    const grid = screen.getByRole('dialog', { name: 'Pick an avatar' })
+    expect(within(grid).getByRole('button', { name: '🦊' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(grid).getByRole('button', { name: '🐼' })).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(within(grid).getByRole('button', { name: '🦄' }))
+    expect(onChange).toHaveBeenCalledWith('🦄')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes the grid without picking when the close button is tapped', async () => {
+    const onChange = vi.fn()
+    render(<EmojiPicker value={DEFAULT_AVATAR} onChange={onChange} />)
+    await userEvent.click(screen.getByRole('button', { name: /Avatar 🦊/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('offers a large set of avatars, grouped by theme', async () => {
     render(<EmojiPicker value={DEFAULT_AVATAR} onChange={vi.fn()} />)
-    expect(AVATAR_GROUPS.map((group) => group.label)).toEqual(['🐾 Animals', '⚽ Sports', '🚀 Space', '🍕 Food', '🐉 Fantasy', '😀 Faces'])
+    await userEvent.click(screen.getByRole('button', { name: /Avatar 🦊/ }))
+    expect(AVATAR_GROUPS.map((group) => group.label)).toEqual(['🐾 Animals', '⚽ Sports', '🚀 Space', '🍕 Food', '🐉 Fantasy', '😀 Faces', '🎁 Treats'])
     expect(AVATARS.length).toBeGreaterThanOrEqual(80)
     expect(new Set(AVATARS).size).toBe(AVATARS.length)
     expect(screen.getByRole('group', { name: '⚽ Sports' })).toBeInTheDocument()
-    expect(screen.getAllByRole('radio')).toHaveLength(AVATARS.length)
-    expect(screen.getByLabelText(DEFAULT_AVATAR)).toBeChecked()
+    expect(within(screen.getByRole('dialog')).getAllByRole('button', { pressed: false })).toHaveLength(AVATARS.length - 1)
+    expect(screen.getByRole('button', { name: DEFAULT_AVATAR })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('keeps each picker in its own group', async () => {
+  it('keeps each picker separate', async () => {
     const Harness = () => {
       const [value, setValue] = useState('🦊')
       return (
@@ -65,11 +86,12 @@ describe('EmojiPicker', () => {
       )
     }
     render(<Harness />)
-    const [first, second] = screen.getAllByLabelText('🐼')
-    expect(first.getAttribute('name')).not.toBe(second.getAttribute('name'))
-    expect(second).toBeChecked()
-    await userEvent.click(screen.getAllByLabelText('🐸')[0])
+    const [first, second] = screen.getAllByRole('button', { name: /Avatar/ })
+    expect(second).toHaveTextContent('🐼')
+    await userEvent.click(first)
+    await userEvent.click(screen.getByRole('button', { name: '🐸' }))
     expect(screen.getByTestId('picked')).toHaveTextContent('🐸')
-    expect(second).toBeChecked()
+    expect(first).toHaveTextContent('🐸')
+    expect(second).toHaveTextContent('🐼')
   })
 })

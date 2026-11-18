@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { joinFamily, signup } from '../api'
@@ -22,7 +22,8 @@ describe('SignupPage', () => {
     await userEvent.type(screen.getByLabelText('Family name'), 'The Riveras')
     await userEvent.type(screen.getByLabelText('Your name'), 'Mom Rivera')
     await userEvent.type(screen.getByLabelText('Email'), 'mom@example.com')
-    await userEvent.click(screen.getByLabelText('🦄'))
+    await userEvent.click(screen.getByRole('button', { name: /Avatar/ }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Pick an avatar' })).getByRole('button', { name: '🦄' }))
     await userEvent.type(screen.getByLabelText('Password (8+ characters)'), 'long-password')
     await userEvent.click(screen.getByRole('button', { name: '🏡 Create our family' }))
     expect(signup).toHaveBeenCalledWith({

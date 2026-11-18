@@ -42,6 +42,7 @@ ADDED_COLUMNS = [
     ("task_occurrences", "reminded_at", "TIMESTAMP WITH TIME ZONE"),
     # Accounts that existed before email confirmation are treated as confirmed.
     ("users", "email_verified", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("tasks", "stars", "INTEGER NOT NULL DEFAULT 1"),
 ]
 
 
@@ -55,6 +56,9 @@ def upgrade_schema(bind: Engine) -> None:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
             if (table, column) == ("tasks", "task_type"):
                 conn.execute(text("UPDATE tasks SET task_type = 'recurring' WHERE recurrence IS NOT NULL"))
+            if (table, column) == ("tasks", "stars"):
+                # Tasks made before reward sizes kept the old priority-based star count.
+                conn.execute(text("UPDATE tasks SET stars = CASE priority WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 ELSE 1 END"))
         # Kids may have no email. PostgreSQL needs the NOT NULL dropped; SQLite cannot alter columns,
         # and a fresh SQLite table is already nullable.
         if conn.dialect.name == "postgresql":  # pragma: no cover

@@ -8,10 +8,11 @@ import {
   fetchChildTasks,
   redeemReward,
   suggestMission,
+  suggestReward,
   updateProfile,
   updateTaskStatus,
 } from '../api'
-import type { ChildStats, ProfileUpdate, Redemption, Reward, SuggestionInput, Task, User } from '../types'
+import type { ChildStats, ProfileUpdate, Redemption, Reward, RewardSuggestionInput, SuggestionInput, Task, User } from '../types'
 import BadgeGrid from '../components/BadgeGrid'
 import Confetti from '../components/Confetti'
 import Modal from '../components/Modal'
@@ -21,6 +22,7 @@ import ProfileEditor from '../components/ProfileEditor'
 import RedemptionList from '../components/RedemptionList'
 import RewardShop from '../components/RewardShop'
 import SuggestMissionForm from '../components/SuggestMissionForm'
+import SuggestRewardForm from '../components/SuggestRewardForm'
 import TaskCard from '../components/TaskCard'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
@@ -53,6 +55,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const [celebrations, setCelebrations] = useState(0)
   const [editingProfile, setEditingProfile] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
+  const [suggestingReward, setSuggestingReward] = useState(false)
   const { toast, attempt, notify } = useToast()
 
   const load = useCallback(async () => {
@@ -84,6 +87,10 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
 
   const sendSuggestion = async (suggestion: SuggestionInput) => {
     if (await attempt(() => suggestMission(suggestion), 'Sent to your parent for approval 💌')) setSuggesting(false)
+  }
+
+  const sendRewardSuggestion = async (suggestion: RewardSuggestionInput) => {
+    if (await attempt(() => suggestReward(suggestion), 'Sent to your parent for approval 💌')) setSuggestingReward(false)
   }
 
   const saveProfile = (profile: ProfileUpdate) =>
@@ -186,6 +193,9 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
         <p className="mb-4 mt-1 text-grape-700">
           You have ⭐ {stats.balance} to spend.
         </p>
+        <button type="button" className="btn-sunny btn-sm mb-4" onClick={() => setSuggestingReward(true)}>
+          💡 Suggest a reward
+        </button>
         <RewardShop rewards={rewards} balance={stats.balance} onRedeem={redeem} />
       </section>
 
@@ -216,6 +226,12 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
       {suggesting && (
         <Modal title="Suggest a mission" subtitle="Your idea goes to a grown-up" onClose={() => setSuggesting(false)}>
           <SuggestMissionForm onSubmit={sendSuggestion} onCancel={() => setSuggesting(false)} />
+        </Modal>
+      )}
+
+      {suggestingReward && (
+        <Modal title="Suggest a reward" subtitle="Your idea goes to a grown-up" onClose={() => setSuggestingReward(false)}>
+          <SuggestRewardForm onSubmit={sendRewardSuggestion} onCancel={() => setSuggestingReward(false)} />
         </Modal>
       )}
     </div>

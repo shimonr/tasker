@@ -33,7 +33,8 @@ describe('TaskCard for parents', () => {
     expect(screen.getByRole('heading', { name: 'Tidy room' })).toBeInTheDocument()
     expect(screen.getByText('Toys in the box')).toBeInTheDocument()
     expect(screen.getByText(/Due .*2030/)).toBeInTheDocument()
-    expect(screen.getByTitle('High priority')).toHaveTextContent('🔥 ⭐⭐⭐')
+    expect(screen.getByTitle('High priority')).toHaveTextContent('🔥 High')
+    expect(screen.getByTitle('Gold stars for finishing it')).toHaveTextContent('⭐ 3')
     expect(screen.getByText('👥 Mia ✅, leo')).toBeInTheDocument()
 
     await userEvent.selectOptions(screen.getByLabelText('Task status'), 'failed')
@@ -52,6 +53,20 @@ describe('TaskCard for parents', () => {
     expect(screen.getByText('👥 Nobody yet')).toBeInTheDocument()
     expect(screen.queryByText(/Due/)).not.toBeInTheDocument()
     expect(screen.queryByText(/⭐/)).not.toBeInTheDocument()
+  })
+
+  it('shows the stars a mission is worth, and falls back to the priority for older tasks', () => {
+    const { rerender } = render(<TaskCard task={task({ stars: 7 })} {...parentProps()} />)
+    expect(screen.getByTitle('Gold stars for finishing it')).toHaveTextContent('⭐ 7')
+    rerender(<TaskCard task={task({ priority: 'Low' })} {...parentProps()} />)
+    expect(screen.getByTitle('Gold stars for finishing it')).toHaveTextContent('⭐ 1')
+    rerender(<TaskCard task={task({ priority: null })} {...parentProps()} />)
+    expect(screen.queryByTitle('Gold stars for finishing it')).not.toBeInTheDocument()
+  })
+
+  it('shows the stars to kids too', () => {
+    render(<TaskCard task={task({ stars: 4, assignments: [assignment(mia.id)] })} {...childProps()} />)
+    expect(screen.getByTitle('Gold stars for finishing it')).toHaveTextContent('⭐ 4')
   })
 
   it('shows whose turn it is and lets the parent pass a rotating task on', async () => {

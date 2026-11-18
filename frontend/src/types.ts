@@ -97,6 +97,8 @@ export interface Task {
   task_type: TaskType
   status: TaskStatus
   requires_approval: boolean
+  /** Gold stars a kid earns for finishing it. Missing on tasks saved before stars existed. */
+  stars?: number
   created_by: number
   created_at: string
   assignments: Assignment[]
@@ -109,6 +111,8 @@ export interface TaskInput {
   due_date?: string
   start_date?: string
   priority?: Priority
+  /** 1 to 10. Left out, the server picks it from the priority. */
+  stars?: number
   assignee_ids: number[]
   recurrence?: Recurrence
   task_type: TaskType
@@ -178,10 +182,22 @@ export interface NewChild {
   color?: string
 }
 
+/** Changing a parent's email unverifies it and sends a new verification link. */
 export interface ProfileUpdate {
   full_name?: string
+  username?: string
+  /** null clears a kid's email. */
+  email?: string | null
   avatar?: string
   color?: string
+}
+
+export interface NewParent {
+  full_name: string
+  email: string
+  username?: string
+  password: string
+  avatar?: string
 }
 
 export interface Reward {
@@ -203,6 +219,31 @@ export interface RewardUpdate {
   emoji?: string
   cost?: number
   active?: boolean
+}
+
+/** A starter reward idea from the family's reward bank. */
+export interface RewardIdea {
+  name: string
+  emoji: string
+  cost: number
+}
+
+/** A reward a kid asked a parent to add to the shop. */
+export interface RewardSuggestion {
+  id: number
+  name: string
+  emoji: string | null
+  cost: number
+  child_id: number
+  child_name: string | null
+  created_at: string
+}
+
+export interface RewardSuggestionInput {
+  name: string
+  emoji?: string | null
+  /** 1 to 10 stars. */
+  cost: number
 }
 
 /** A mission idea a kid sent to a parent for approval. */

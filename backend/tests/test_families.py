@@ -96,13 +96,11 @@ def test_join_rejects_unknown_codes_taken_identities_and_blank_codes(client, db,
     assert join(client, invite_code_of(client, headers)).status_code == 400
 
 
-def test_regenerated_invite_code_replaces_the_old_one_and_only_parents_can_do_it(client, family):
-    old = invite_code_of(client, family["parent_h"])
-    new = client.post("/api/family/invite-code", headers=family["parent_h"]).json()["invite_code"]
-    assert new != old
-    assert join(client, old, email="old@example.com").status_code == 400
-    assert join(client, new, email="new@example.com").status_code == 200
-    assert client.post("/api/family/invite-code", headers=family["kid_h"][0]).status_code == 403
+def test_the_invite_code_is_shared_and_never_regenerated(client, family):
+    code = invite_code_of(client, family["parent_h"])
+    assert client.post("/api/family/invite-code", headers=family["parent_h"]).status_code == 404
+    assert invite_code_of(client, family["parent_h"]) == code
+    assert join(client, code, email="new@example.com").status_code == 200
     assert client.get("/api/family", headers=family["kid_h"][0]).status_code == 403
 
 

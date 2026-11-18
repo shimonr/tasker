@@ -1,10 +1,19 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createReward, deleteReward, updateReward } from '../api'
+import { createReward, deleteReward, fetchRewardBank, updateReward } from '../api'
 import RewardsManager from './RewardsManager'
 import { reward } from '../test/fixtures'
 
-vi.mock('../api', () => ({ createReward: vi.fn(), updateReward: vi.fn(), deleteReward: vi.fn() }))
+vi.mock('../api', () => ({ createReward: vi.fn(), updateReward: vi.fn(), deleteReward: vi.fn(), fetchRewardBank: vi.fn() }))
+
+/** Lets a rejected or resolved request finish before the test looks at the form. */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+
+/** Opens the emoji picker inside a form and taps one emoji. */
+const pickEmoji = async (form: HTMLElement, emoji: string) => {
+  await userEvent.click(within(form).getByRole('button', { name: /tap to change/ }))
+  await userEvent.click(within(screen.getByRole('dialog', { name: 'Pick an emoji' })).getByRole('button', { name: emoji }))
+}
 
 /** Runs the action like the page's attempt(): true on success, false on failure. */
 const run = vi.fn(async (action: () => Promise<unknown>) => {
@@ -23,6 +32,7 @@ describe('RewardsManager', () => {
     vi.mocked(createReward).mockResolvedValue(reward())
     vi.mocked(updateReward).mockResolvedValue(reward())
     vi.mocked(deleteReward).mockResolvedValue({})
+    vi.mocked(fetchRewardBank).mockResolvedValue([])
   })
 
   it('lists rewards, marks paused ones and shows a gift for rewards without an emoji', () => {
@@ -41,19 +51,63 @@ describe('RewardsManager', () => {
     expect(screen.queryByRole('list', { name: 'Rewards' })).not.toBeInTheDocument()
   })
 
-  it('adds a reward with its emoji and cost, then clears the form', async () => {
+  it('adds a reward with an emoji picked from the grid and a cost in stars, then clears the form', async () => {
     render(<RewardsManager rewards={[]} run={run} />)
     const form = screen.getByRole('form', { name: 'New reward' })
     expect(within(form).getByLabelText('Cost in stars')).toHaveValue(10)
+    expect(within(form).getByLabelText('Cost in stars')).toHaveAttribute('min', '1')
+    expect(within(form).getByLabelText('Cost in stars')).toHaveAttribute('max', '10000')
+    expect(within(form).getByText('⭐ 1 to 10,000 stars')).toBeInTheDocument()
     await userEvent.type(within(form).getByLabelText('Reward name'), 'Movie night')
-    await userEvent.type(within(form).getByLabelText('Emoji'), '🎬')
+    await pickEmoji(form, '🍕')
     await userEvent.clear(within(form).getByLabelText('Cost in stars'))
     await userEvent.type(within(form).getByLabelText('Cost in stars'), '15')
     await userEvent.click(within(form).getByRole('button', { name: '🎁 Add reward' }))
-    expect(createReward).toHaveBeenCalledWith({ name: 'Movie night', emoji: '🎬', cost: 15 })
+    expect(createReward).toHaveBeenCalledWith({ name: 'Movie night', emoji: '🍕', cost: 15 })
     expect(run).toHaveBeenCalledWith(expect.any(Function), 'Reward added! 🎁')
     expect(within(form).getByLabelText('Reward name')).toHaveValue('')
     expect(within(form).getByLabelText('Cost in stars')).toHaveValue(10)
+    expect(within(form).queryByText('🍕')).not.toBeInTheDocument()
+  })
+
+  it('adds a reward without an emoji when none is picked', async () => {
+    render(<RewardsManager rewards={[]} run={run} />)
+    const form = screen.getByRole('form', { name: 'New reward' })
+    await userEvent.type(within(form).getByLabelText('Reward name'), 'Stickers')
+    await userEvent.click(within(form).getByRole('button', { name: '🎁 Add reward' }))
+    expect(createReward).toHaveBeenCalledWith({ name: 'Stickers', emoji: undefined, cost: 10 })
+  })
+
+  it('offers reward ideas as chips that fill the name, emoji and cost', async () => {
+    vi.mocked(fetchRewardBank).mockResolvedValue([
+      { name: 'Pizza night', emoji: '🍕', cost: 5 },
+      { name: 'Ice cream', emoji: '🍦', cost: 2 },
+    ])
+    render(<RewardsManager rewards={[]} run={run} />)
+    const form = screen.getByRole('form', { name: 'New reward' })
+    const ideas = await within(form).findByRole('group', { name: 'Reward ideas' })
+    expect(ideas).toHaveTextContent('💡 Ideas')
+    await userEvent.click(within(ideas).getByRole('button', { name: '🍕 Pizza night · ⭐ 5' }))
+    expect(within(form).getByLabelText('Reward name')).toHaveValue('Pizza night')
+    expect(within(form).getByLabelText('Cost in stars')).toHaveValue(5)
+    expect(within(form).getByRole('button', { name: 'Emoji 🍕, tap to change' })).toBeInTheDocument()
+    await userEvent.click(within(form).getByRole('button', { name: '🎁 Add reward' }))
+    expect(createReward).toHaveBeenCalledWith({ name: 'Pizza night', emoji: '🍕', cost: 5 })
+    expect(fetchRewardBank).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the reward ideas when the bank is empty or cannot be loaded', async () => {
+    vi.mocked(fetchRewardBank).mockResolvedValueOnce([])
+    const { unmount } = render(<RewardsManager rewards={[]} run={run} />)
+    await settle()
+    expect(screen.queryByRole('group', { name: 'Reward ideas' })).not.toBeInTheDocument()
+    unmount()
+
+    vi.mocked(fetchRewardBank).mockRejectedValueOnce(new Error('Server down'))
+    render(<RewardsManager rewards={[]} run={run} />)
+    await settle()
+    expect(screen.queryByRole('group', { name: 'Reward ideas' })).not.toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'New reward' })).toBeInTheDocument()
   })
 
   it('keeps what was typed when adding a reward fails', async () => {
@@ -71,10 +125,9 @@ describe('RewardsManager', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Edit Pizza night' }))
     const form = screen.getByRole('form', { name: 'Edit Pizza night' })
     expect(within(form).getByLabelText('Edit name')).toHaveValue('Pizza night')
-    expect(within(form).getByLabelText('Edit emoji')).toHaveValue('🍕')
+    expect(within(form).getByRole('button', { name: 'Emoji 🍕, tap to change' })).toBeInTheDocument()
     await userEvent.type(within(form).getByLabelText('Edit name'), ' party')
-    await userEvent.clear(within(form).getByLabelText('Edit emoji'))
-    await userEvent.type(within(form).getByLabelText('Edit emoji'), '🥳')
+    await pickEmoji(form, '🥳')
     await userEvent.clear(within(form).getByLabelText('Edit cost'))
     await userEvent.type(within(form).getByLabelText('Edit cost'), '12')
     await userEvent.click(within(form).getByRole('button', { name: '💾 Save' }))
@@ -86,7 +139,7 @@ describe('RewardsManager', () => {
   it('edits a reward that has no emoji yet, and can cancel without saving', async () => {
     render(<RewardsManager rewards={rewards} run={run} />)
     await userEvent.click(screen.getByRole('button', { name: 'Edit Stickers' }))
-    expect(screen.getByLabelText('Edit emoji')).toHaveValue('')
+    expect(within(screen.getByRole('form', { name: 'Edit Stickers' })).getByRole('button', { name: 'Emoji , tap to change' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(updateReward).not.toHaveBeenCalled()
     expect(screen.getByRole('list', { name: 'Rewards' })).toHaveTextContent('Stickers')

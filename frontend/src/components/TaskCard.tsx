@@ -54,6 +54,8 @@ export default function TaskCard(props: TaskCardProps) {
   const current = currentOccurrence(task)
   const active = task.assignments.find((a) => a.is_active && !a.completed)
   const priority = PRIORITY[task.priority ?? '']
+  // Tasks saved before stars existed show the stars their priority used to give.
+  const stars = task.stars ?? priority?.stars
   const mine = props.viewer === 'child' ? task.assignments.find((a) => a.child_id === props.childId) : undefined
   const status: TaskStatus = recurring ? current?.status ?? 'pending' : mine?.completed ? 'completed' : task.status
   const myTurn = !rotating || Boolean(mine?.is_active)
@@ -80,7 +82,12 @@ export default function TaskCard(props: TaskCardProps) {
         {recurring && !current && task.start_date && <span className="chip bg-sunny-100 text-grape-700">🚦 Starts {formatDate(task.start_date)}</span>}
         {priority && (
           <span className="chip bg-tangy-100 text-tangy-600" title={`${task.priority} priority`}>
-            {priority.emoji} {'⭐'.repeat(priority.stars)}
+            {priority.emoji} {task.priority}
+          </span>
+        )}
+        {stars !== undefined && (
+          <span className="chip bg-sunny-200 text-grape-900" title="Gold stars for finishing it">
+            ⭐ {stars}
           </span>
         )}
         {props.viewer === 'parent' && (
