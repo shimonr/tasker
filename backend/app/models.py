@@ -47,7 +47,8 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    email = Column(String, unique=True, index=True, nullable=False)
+    # Kids may have no email. Unique still holds: several NULLs are allowed.
+    email = Column(String, unique=True, index=True, nullable=True)
     username = Column(String, unique=True, index=True, nullable=True)
     full_name = Column(String, nullable=True)
     hashed_password = Column(String, nullable=False)
@@ -67,6 +68,7 @@ class User(Base):
     completion_events = relationship("CompletionEvent", back_populates="child", cascade="all, delete-orphan")
     redemptions = relationship("Redemption", back_populates="child", cascade="all, delete-orphan")
     push_subscriptions = relationship("PushSubscription", cascade="all, delete-orphan")
+    task_suggestions = relationship("TaskSuggestion", cascade="all, delete-orphan")
 
     @property
     def family_name(self):
@@ -216,3 +218,22 @@ class PushSubscription(Base):
     p256dh = Column(String, nullable=False)
     auth = Column(String, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class TaskSuggestion(Base):
+    """A mission a kid suggests. A parent approves it (it becomes a task) or declines it (it is removed)."""
+
+    __tablename__ = "task_suggestions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    family_id = Column(Integer, ForeignKey("families.id"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    child = relationship("User")
+
+    @property
+    def child_name(self):
+        return self.child.full_name or self.child.username

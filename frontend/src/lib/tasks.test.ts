@@ -7,6 +7,7 @@ import {
   fromDateInput,
   groupTasks,
   homeFor,
+  kidEmailHint,
   kidEmoji,
   nameFor,
   pendingApprovals,
@@ -34,8 +35,14 @@ describe('task helpers', () => {
     expect(userName(mia)).toBe('Mia')
     expect(userName(leo)).toBe('leo')
     expect(userName({ email: 'x@example.com' })).toBe('x@example.com')
+    expect(userName({ full_name: null, username: null, email: null })).toBe('')
     expect(nameFor(leo.id, [mia, leo])).toBe('leo')
     expect(nameFor(42, [mia])).toBe('Kid #42')
+  })
+
+  it('explains that a kid email is optional, naming the parent when known', () => {
+    expect(kidEmailHint('Mom')).toBe("Optional. Without an email, Mom's email gets the account welcome and no mission emails are sent.")
+    expect(kidEmailHint()).toBe("Optional. Without an email, a parent's email gets the account welcome and no mission emails are sent.")
   })
 
   it('round-trips date inputs through local noon so the day never shifts', () => {

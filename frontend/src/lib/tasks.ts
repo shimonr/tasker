@@ -48,7 +48,11 @@ export const groupTasks = (tasks: Task[]) =>
 /** The backend returns occurrences newest first; the first one is the current period. */
 export const currentOccurrence = (task: Task): Occurrence | undefined => task.occurrences[0]
 
-export const userName = (user: Pick<User, 'full_name' | 'username' | 'email'>) => user.full_name || user.username || user.email
+export const userName = (user: Pick<User, 'full_name' | 'username' | 'email'>) => user.full_name || user.username || user.email || ''
+
+/** Says that a kid's email is optional. Names the parent when it is known, otherwise speaks of "a parent". */
+export const kidEmailHint = (parentName?: string) =>
+  `Optional. Without an email, ${parentName ? `${parentName}'s` : "a parent's"} email gets the account welcome and no mission emails are sent.`
 
 export const nameFor = (userId: number, users: User[]) => {
   const user = users.find((u) => u.id === userId)

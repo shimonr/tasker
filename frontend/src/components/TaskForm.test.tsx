@@ -1,8 +1,14 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { fetchTaskBank } from '../api'
 import TaskForm from './TaskForm'
 import { fromDateInput, toDateInput, todayInput } from '../lib/tasks'
 import { assignment, leo, mia, recurringTask, rotatingTask, task } from '../test/fixtures'
+
+vi.mock('../api', () => ({ fetchTaskBank: vi.fn() }))
+
+/** Lets a rejected or resolved request finish before the test looks at the form. */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
 const setup = (editing = null as Parameters<typeof TaskForm>[0]['editing'], kids = [mia, leo]) => {
   const onSubmit = vi.fn().mockResolvedValue(true)
@@ -14,6 +20,42 @@ const setup = (editing = null as Parameters<typeof TaskForm>[0]['editing'], kids
 const future = () => toDateInput(new Date(Date.now() + 3 * 86400000).toISOString())
 
 describe('TaskForm', () => {
+  beforeEach(() => {
+    vi.mocked(fetchTaskBank).mockResolvedValue(['Take out the garbage', 'Vacuum'])
+  })
+
+  it('offers the idea bank as chips that fill only the title', async () => {
+    setup()
+    const ideas = await screen.findByRole('group', { name: 'Task ideas' })
+    expect(ideas).toHaveTextContent('💡 Ideas')
+    await userEvent.type(screen.getByLabelText('Details (optional)'), 'Upstairs')
+    await userEvent.type(screen.getByLabelText('Task name'), 'Old name')
+    await userEvent.click(screen.getByRole('button', { name: 'Vacuum' }))
+    expect(screen.getByLabelText('Task name')).toHaveValue('Vacuum')
+    expect(screen.getByLabelText('Details (optional)')).toHaveValue('Upstairs')
+    expect(fetchTaskBank).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the ideas when the bank is empty or cannot be loaded', async () => {
+    vi.mocked(fetchTaskBank).mockResolvedValueOnce([])
+    const { unmount } = render(<TaskForm kids={[mia]} editing={null} onSubmit={vi.fn()} onCancel={vi.fn()} />)
+    await settle()
+    expect(screen.queryByRole('group', { name: 'Task ideas' })).not.toBeInTheDocument()
+    unmount()
+
+    vi.mocked(fetchTaskBank).mockRejectedValueOnce(new Error('Server down'))
+    setup()
+    await settle()
+    expect(screen.queryByRole('group', { name: 'Task ideas' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Task name')).toBeEnabled()
+  })
+
+  it('does not offer ideas when editing a task', async () => {
+    setup(task({ assignments: [assignment(mia.id)] }))
+    await settle()
+    expect(fetchTaskBank).not.toHaveBeenCalled()
+    expect(screen.queryByRole('group', { name: 'Task ideas' })).not.toBeInTheDocument()
+  })
   it('creates a one-time task', async () => {
     const { onSubmit } = setup()
     await userEvent.type(screen.getByLabelText('Task name'), 'Feed cat')

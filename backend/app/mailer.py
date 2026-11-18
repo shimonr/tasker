@@ -48,7 +48,7 @@ def send_email(to_email: str, to_name: Optional[str], subject: str, heading: str
     api_key = os.getenv("BREVO_API_KEY")
     sender = os.getenv("EMAIL_SENDER_ADDRESS")
     if not api_key or not sender:
-        logger.info("Email skipped (BREVO_API_KEY or EMAIL_SENDER_ADDRESS not set): %r to %s", subject, to_email)
+        logger.warning("Email skipped (BREVO_API_KEY or EMAIL_SENDER_ADDRESS not set): %r to %s", subject, to_email)
         return False
     override = os.getenv("EMAIL_OVERRIDE_RECIPIENT")
     if override:

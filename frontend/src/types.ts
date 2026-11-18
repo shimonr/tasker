@@ -2,7 +2,8 @@ export type UserRole = 'admin' | 'parent' | 'child'
 
 export interface User {
   id: number
-  email: string
+  /** Kids may have no email. */
+  email: string | null
   username?: string | null
   full_name?: string | null
   role: UserRole
@@ -11,6 +12,7 @@ export interface User {
   family_name?: string | null
   avatar?: string | null
   color?: string | null
+  email_verified: boolean
 }
 
 export interface Token {
@@ -24,15 +26,18 @@ export interface SignupInput {
   email: string
   username?: string
   password: string
+  avatar?: string | null
 }
 
 export interface JoinInput {
   invite_code: string
   role: 'parent' | 'child'
   full_name: string
-  email: string
+  /** Required for a parent; null or left out for a kid. */
+  email: string | null
   username?: string
   password: string
+  avatar?: string | null
 }
 
 export interface Message {
@@ -153,18 +158,20 @@ export interface ParentStats {
 
 export interface NewUser {
   username?: string
-  email: string
+  /** Optional for a kid; required otherwise. */
+  email: string | null
   full_name?: string
   role: UserRole
   password: string
   family_id?: number
+  avatar?: string | null
 }
 
 export type UserUpdate = Partial<Pick<User, 'username' | 'email' | 'full_name' | 'role'>>
 
 export interface NewChild {
   full_name: string
-  email: string
+  email?: string | null
   username?: string
   password: string
   avatar?: string
@@ -196,6 +203,21 @@ export interface RewardUpdate {
   emoji?: string
   cost?: number
   active?: boolean
+}
+
+/** A mission idea a kid sent to a parent for approval. */
+export interface Suggestion {
+  id: number
+  title: string
+  description: string | null
+  child_id: number
+  child_name: string
+  created_at: string
+}
+
+export interface SuggestionInput {
+  title: string
+  description?: string | null
 }
 
 export interface Redemption {

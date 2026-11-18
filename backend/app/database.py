@@ -55,6 +55,10 @@ def upgrade_schema(bind: Engine) -> None:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
             if (table, column) == ("tasks", "task_type"):
                 conn.execute(text("UPDATE tasks SET task_type = 'recurring' WHERE recurrence IS NOT NULL"))
+        # Kids may have no email. PostgreSQL needs the NOT NULL dropped; SQLite cannot alter columns,
+        # and a fresh SQLite table is already nullable.
+        if conn.dialect.name == "postgresql":  # pragma: no cover
+            conn.execute(text("ALTER TABLE users ALTER COLUMN email DROP NOT NULL"))
         # Older releases stored plaintext copies of passwords. Wipe them.
         if "display_password" in {c["name"] for c in inspector.get_columns("users")}:
             conn.execute(text("UPDATE users SET display_password = NULL WHERE display_password IS NOT NULL"))

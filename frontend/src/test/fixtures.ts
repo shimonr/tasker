@@ -1,9 +1,9 @@
 import type { Assignment, ChildStats, Occurrence, Redemption, Reward, Task, User } from '../types'
 
-export const parent: User = { id: 1, email: 'mom@example.com', username: 'mom', full_name: 'Mom Rivera', role: 'parent', created_at: '2026-01-01T00:00:00Z' }
-export const mia: User = { id: 2, email: 'mia@example.com', username: 'mia', full_name: 'Mia', role: 'child', created_at: '2026-01-02T00:00:00Z' }
-export const leo: User = { id: 3, email: 'leo@example.com', username: 'leo', full_name: null, role: 'child', created_at: '2026-01-03T00:00:00Z' }
-export const admin: User = { id: 9, email: 'admin@example.com', username: 'admin', full_name: 'Administrator', role: 'admin', created_at: '2026-01-01T00:00:00Z' }
+export const parent: User = { id: 1, email: 'mom@example.com', username: 'mom', full_name: 'Mom Rivera', role: 'parent', created_at: '2026-01-01T00:00:00Z', email_verified: true }
+export const mia: User = { id: 2, email: 'mia@example.com', username: 'mia', full_name: 'Mia', role: 'child', created_at: '2026-01-02T00:00:00Z', email_verified: true }
+export const leo: User = { id: 3, email: 'leo@example.com', username: 'leo', full_name: null, role: 'child', created_at: '2026-01-03T00:00:00Z', email_verified: true }
+export const admin: User = { id: 9, email: 'admin@example.com', username: 'admin', full_name: 'Administrator', role: 'admin', created_at: '2026-01-01T00:00:00Z', email_verified: true }
 
 export const assignment = (childId: number, extra: Partial<Assignment> = {}): Assignment => ({
   id: childId * 10,

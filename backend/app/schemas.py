@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated, List, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .timeutil import as_utc
 
@@ -71,16 +71,23 @@ class _UserFields(BaseModel):
 
 
 class UserCreate(_UserFields):
-    email: EmailStr
+    email: Optional[EmailStr] = None
     username: Optional[str] = Field(None, max_length=50)
     full_name: Optional[str] = Field(None, max_length=100)
     role: UserRole
     password: Password
     family_id: Optional[int] = None
+    avatar: Avatar = None
+
+    @model_validator(mode="after")
+    def email_unless_child(self):
+        if self.role != UserRole.child and not self.email:
+            raise ValueError("Parents and admins need an email address")
+        return self
 
 
 class ChildCreate(_UserFields):
-    email: EmailStr
+    email: Optional[EmailStr] = None
     username: Optional[str] = Field(None, max_length=50)
     full_name: Optional[str] = Field(None, max_length=100)
     password: Password
@@ -100,15 +107,23 @@ class SignupRequest(_UserFields):
     email: EmailStr
     username: Optional[str] = Field(None, max_length=50)
     password: Password
+    avatar: Avatar = None
 
 
 class JoinRequest(_UserFields):
     invite_code: str = Field(min_length=1, max_length=32)
     role: Literal["parent", "child"]
     full_name: str = Field(min_length=1, max_length=100)
-    email: EmailStr
+    email: Optional[EmailStr] = None
     username: Optional[str] = Field(None, max_length=50)
     password: Password
+    avatar: Avatar = None
+
+    @model_validator(mode="after")
+    def parents_need_email(self):
+        if self.role == "parent" and not self.email:
+            raise ValueError("Parents need an email address")
+        return self
 
 
 class UserUpdate(_UserFields):
@@ -120,7 +135,8 @@ class UserUpdate(_UserFields):
 
 class UserRead(ORMModel):
     id: int
-    email: str
+    email: Optional[str] = None
+    email_verified: bool
     username: Optional[str] = None
     full_name: Optional[str] = None
     role: UserRole
@@ -367,3 +383,17 @@ class PushSubscriptionIn(BaseModel):
 
 class PushEndpoint(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2048)
+
+
+class SuggestionIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: Optional[str] = Field(None, max_length=1000)
+
+
+class SuggestionRead(ORMModel):
+    id: int
+    title: str
+    description: Optional[str] = None
+    child_id: int
+    child_name: Optional[str] = None
+    created_at: UTCDateTime

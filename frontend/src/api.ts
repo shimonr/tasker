@@ -18,6 +18,8 @@ import type {
   RewardUpdate,
   SignupInput,
   StatusLog,
+  Suggestion,
+  SuggestionInput,
   Task,
   TaskInput,
   TaskStatus,
@@ -131,6 +133,10 @@ export const deleteReward = (rewardId: number) => data(api.delete(`/parent/rewar
 export const fetchRedemptions = () => data<Redemption[]>(api.get('/parent/redemptions'))
 export const fulfillRedemption = (redemptionId: number) => data<Redemption>(api.post(`/parent/redemptions/${redemptionId}/fulfill`))
 export const fetchAdminFamilies = () => data<FamilySummary[]>(api.get('/admin/families'))
+export const fetchTaskBank = () => data<string[]>(api.get('/parent/task-bank'))
+export const fetchSuggestions = () => data<Suggestion[]>(api.get('/parent/suggestions'))
+export const approveSuggestion = (suggestionId: number) => data<Task>(api.post(`/parent/suggestions/${suggestionId}/approve`))
+export const declineSuggestion = (suggestionId: number) => data<Message>(api.post(`/parent/suggestions/${suggestionId}/decline`))
 
 export const fetchChildTasks = () => data<Task[]>(api.get('/child/tasks'))
 export const fetchChildStats = () => data<ChildStats>(api.get('/child/stats'))
@@ -139,6 +145,7 @@ export const completeOccurrence = (occurrenceId: number) => data<Occurrence>(api
 export const fetchChildRewards = () => data<Reward[]>(api.get('/child/rewards'))
 export const redeemReward = (rewardId: number) => data<Redemption>(api.post(`/child/rewards/${rewardId}/redeem`))
 export const fetchChildRedemptions = () => data<Redemption[]>(api.get('/child/redemptions'))
+export const suggestMission = (suggestion: SuggestionInput) => data<Suggestion>(api.post('/child/suggestions', suggestion))
 
 export const fetchPushConfig = () => data<PushConfig>(api.get('/push/config'))
 export const subscribePush = (subscription: PushSubscriptionInput) => data<Message>(api.post('/me/push-subscriptions', subscription))

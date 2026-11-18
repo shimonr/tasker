@@ -62,7 +62,15 @@ describe('AdminPage', () => {
     await userEvent.click(within(form).getByLabelText('🌟 Kid'))
     await userEvent.selectOptions(within(form).getByLabelText('Family'), 'The Smiths')
     await userEvent.click(within(form).getByRole('button', { name: '✨ Create account' }))
-    expect(createUser).toHaveBeenCalledWith({ username: 'zoe', email: 'zoe@example.com', full_name: 'Zoe', role: 'child', password: 'long-password', family_id: 2 })
+    expect(createUser).toHaveBeenCalledWith({
+      username: 'zoe',
+      email: 'zoe@example.com',
+      full_name: 'Zoe',
+      role: 'child',
+      password: 'long-password',
+      avatar: '🦊',
+      family_id: 2,
+    })
     expect(await screen.findByRole('status')).toHaveTextContent('Account created!')
     expect(within(form).getByLabelText('Email')).toHaveValue('')
     expect(within(form).queryByLabelText('Family')).not.toBeInTheDocument()
@@ -74,7 +82,57 @@ describe('AdminPage', () => {
     await userEvent.type(within(form).getByLabelText('Email'), 'pat@example.com')
     await userEvent.type(within(form).getByLabelText('Password'), 'long-password')
     await userEvent.click(within(form).getByRole('button', { name: '✨ Create account' }))
-    expect(createUser).toHaveBeenCalledWith({ username: '', email: 'pat@example.com', full_name: '', role: 'parent', password: 'long-password' })
+    expect(createUser).toHaveBeenCalledWith({ username: '', email: 'pat@example.com', full_name: '', role: 'parent', password: 'long-password', avatar: '🦊' })
+  })
+
+  it('makes the email optional for a kid, sends null when it is left blank, and keeps it required for parents', async () => {
+    await renderPage()
+    const form = screen.getByRole('form', { name: 'Create account' })
+    const email = within(form).getByLabelText('Email')
+    expect(email).toBeRequired()
+    await userEvent.click(within(form).getByLabelText('🌟 Kid'))
+    expect(email).not.toBeRequired()
+    expect(within(form).getByText(/Without an email, a parent's email gets the account welcome/)).toBeInTheDocument()
+    await userEvent.click(within(form).getByLabelText('🦁'))
+    await userEvent.type(within(form).getByLabelText('Full name'), 'Zoe')
+    await userEvent.type(within(form).getByLabelText('Password'), 'long-password')
+    await userEvent.selectOptions(within(form).getByLabelText('Family'), 'The Smiths')
+    await userEvent.click(within(form).getByRole('button', { name: '✨ Create account' }))
+    expect(createUser).toHaveBeenCalledWith({ username: '', email: null, full_name: 'Zoe', role: 'child', password: 'long-password', avatar: '🦁', family_id: 2 })
+    expect(await screen.findByRole('status')).toHaveTextContent('Account created!')
+  })
+
+  it('marks each account as verified or not, and shows kids without an email as having none', async () => {
+    vi.mocked(fetchUsers).mockResolvedValue([admin, { ...mia, email_verified: false }, { ...leo, email: null, family_name: 'The Riveras' }])
+    await renderPage()
+    expect(within(row('mia@example.com')).getByText('⏳ Not verified')).toBeInTheDocument()
+    expect(within(row('admin@example.com')).getByText('✅ Verified')).toBeInTheDocument()
+    expect(within(row('No email')).getByText('✅ Verified')).toBeInTheDocument()
+    expect(within(row('No email')).getByText('🌟 Kid')).toBeInTheDocument()
+  })
+
+  it('offers only the accounts that have an email for a password reset', async () => {
+    vi.mocked(fetchUsers).mockResolvedValue([admin, { ...mia, email_verified: false }, { ...leo, email: null }])
+    await renderPage()
+    const select = within(screen.getByRole('form', { name: 'Reset password' })).getByLabelText('Account')
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose someone…', 'Administrator (admin@example.com)', 'Mia (mia@example.com)'])
+  })
+
+  it('clears a kid email when editing, and saves it as no email', async () => {
+    await renderPage()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit leo' }))
+    const editing = screen.getByDisplayValue('leo@example.com').closest('li') as HTMLElement
+    await userEvent.clear(within(editing).getByLabelText('Email'))
+    await userEvent.click(within(editing).getByRole('button', { name: '💾 Save' }))
+    expect(updateUser).toHaveBeenCalledWith(leo.id, { username: 'leo', email: null, full_name: '', role: 'child' })
+  })
+
+  it('opens an edit form with a blank email for a kid without one', async () => {
+    vi.mocked(fetchUsers).mockResolvedValue([admin, { ...leo, email: null, family_name: 'The Riveras' }])
+    render(<AdminPage user={admin} onLogout={vi.fn()} onNewToken={onNewToken} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit leo' }))
+    const editing = screen.getByRole('button', { name: '💾 Save' }).closest('li') as HTMLElement
+    expect(within(editing).getByLabelText('Email')).toHaveValue('')
   })
 
   it('shows API errors', async () => {

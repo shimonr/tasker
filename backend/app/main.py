@@ -145,7 +145,8 @@ def token_for(user: models.User) -> dict:
 def notify_assigned(background: BackgroundTasks, db: Session, child_ids, task: models.Task, parent: models.User, your_turn: bool = False) -> None:
     for child_id in child_ids:
         child = crud.get_user(db, child_id)
-        background.add_task(mailer.send_task_assigned, child.email, child.full_name, task.title, crud.display_name(parent), your_turn)
+        if child.email:
+            background.add_task(mailer.send_task_assigned, child.email, child.full_name, task.title, crud.display_name(parent), your_turn)
         if your_turn:
             background.add_task(push.notify, child.id, "It's your turn! 🔄", task.title, "/child")
         else:
@@ -233,6 +234,7 @@ def signup(body: schemas.SignupRequest, background: BackgroundTasks, db: Session
         full_name=body.full_name,
         password=body.password,
         role=models.UserRole.parent,
+        avatar=body.avatar,
         family_id=family.id,
         email_verified=False,
     )
@@ -255,8 +257,11 @@ def join_family(body: schemas.JoinRequest, background: BackgroundTasks, db: Sess
         password=body.password,
         role=models.UserRole(body.role),
         family_id=family.id,
-        email_verified=False,
+        avatar=body.avatar,
+        email_verified=body.email is None,
     )
+    if body.email is None:
+        return {"message": "Your account is ready. Sign in with your username."}
     background.add_task(mailer.send_verification, user.email, user.full_name, auth.create_verify_token(user.id, user.token_version))
     return {"message": f"We sent a link to {user.email}. Open it to finish signing up."}
 
@@ -366,8 +371,10 @@ def create_user(user_in: schemas.UserCreate, background: BackgroundTasks, curren
         password=user_in.password,
         role=user_in.role,
         family_id=family_id,
+        avatar=user_in.avatar,
     )
-    background.add_task(mailer.send_welcome, user.email, user.full_name, user.role.value)
+    if user.email:
+        background.add_task(mailer.send_welcome, user.email, user.full_name, user.role.value)
     return user
 
 
@@ -436,7 +443,7 @@ def create_child(child_in: schemas.ChildCreate, background: BackgroundTasks, cur
         avatar=child_in.avatar,
         color=child_in.color,
     )
-    background.add_task(mailer.send_welcome, child.email, child.full_name, "child")
+    background.add_task(mailer.send_welcome, child.email or current_user.email, child.full_name, "child")
     return child
 
 
@@ -678,24 +685,31 @@ def child_redemptions(current_user: models.User = Depends(Child), db: Session = 
 # ---------------------------------------------------------------- reminders (called by the server's cron job)
 
 
+def remind_child(child: models.User, title: str) -> bool:
+    """Email the reminder. A child without an email has no inbox to reach, so the push alone counts as delivered."""
+    return child.email is None or mailer.send_reminder(child.email, child.full_name, title)
+
+
 @app.post("/api/internal/reminders", response_model=schemas.Message)
 def send_reminders(x_reminder_token: str | None = Header(None), db: Session = Depends(deps.get_db)):
+    """The hourly cron job: sends due reminders and removes sign-ups that never verified their email."""
     expected = os.getenv("REMINDER_TOKEN")
     if not expected or not secrets.compare_digest(x_reminder_token or "", expected):
         raise not_found("Not found")
     now = utcnow()
+    crud.prune_unverified_users(db, now)
     for task in db.query(models.Task).filter(models.Task.task_type == models.TaskType.recurring).all():
         crud.sync_occurrences(task)
     db.commit()
     sent = 0
     reminders = []  # (child_id, task title) for every reminder that went out
     for assignment in crud.due_soon_assignments(db, now):
-        if mailer.send_reminder(assignment.child.email, assignment.child.full_name, assignment.task.title):
+        if remind_child(assignment.child, assignment.task.title):
             assignment.reminded_at = now
             sent += 1
             reminders.append((assignment.child_id, assignment.task.title))
     for occurrence in crud.open_occurrences(db, now):
-        results = [mailer.send_reminder(a.child.email, a.child.full_name, occurrence.task.title) for a in occurrence.task.assignments]
+        results = [remind_child(a.child, occurrence.task.title) for a in occurrence.task.assignments]
         sent += sum(results)
         reminders += [(a.child_id, occurrence.task.title) for a, ok in zip(occurrence.task.assignments, results) if ok]
         if any(results):
@@ -730,3 +744,52 @@ def unsubscribe_from_push(body: schemas.PushEndpoint, user: models.User = Depend
     db.query(models.PushSubscription).filter(models.PushSubscription.endpoint == body.endpoint, models.PushSubscription.user_id == user.id).delete()
     db.commit()
     return {"message": "Notifications are off for this device."}
+
+
+# ---------------------------------------------------------------- task bank and ideas from kids
+
+
+@app.get("/api/parent/task-bank", response_model=list[str])
+def task_bank(_: models.User = Depends(Parent)):
+    return list(crud.TASK_BANK)
+
+
+@app.post("/api/child/suggestions", response_model=schemas.SuggestionRead)
+def suggest_task(body: schemas.SuggestionIn, background: BackgroundTasks, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    suggestion = models.TaskSuggestion(family_id=current_user.family_id, child_id=current_user.id, title=body.title, description=body.description)
+    db.add(suggestion)
+    db.commit()
+    db.refresh(suggestion)
+    for parent in crud.family_parents(db, current_user.family_id):
+        background.add_task(push.notify, parent.id, "New idea! 💡", f"{crud.display_name(current_user)} suggested: {body.title}", "/parent")
+    return suggestion
+
+
+@app.get("/api/parent/suggestions", response_model=list[schemas.SuggestionRead])
+def list_suggestions(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return db.query(models.TaskSuggestion).filter(models.TaskSuggestion.family_id == current_user.family_id).order_by(models.TaskSuggestion.created_at.desc()).all()
+
+
+def owned_suggestion(db: Session, suggestion_id: int, parent: models.User) -> models.TaskSuggestion:
+    suggestion = db.get(models.TaskSuggestion, suggestion_id)
+    if not suggestion or suggestion.family_id != parent.family_id:
+        raise not_found("Idea not found")
+    return suggestion
+
+
+@app.post("/api/parent/suggestions/{suggestion_id}/approve", response_model=schemas.TaskRead)
+def approve_suggestion(suggestion_id: int, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    suggestion = owned_suggestion(db, suggestion_id, current_user)
+    task_in = schemas.TaskCreate(title=suggestion.title, description=suggestion.description, priority="Medium", assignee_ids=[suggestion.child_id])
+    task = crud.create_task(db, task_in, current_user.id)
+    notify_assigned(background, db, [suggestion.child_id], task, current_user)
+    db.delete(suggestion)
+    db.commit()
+    return task
+
+
+@app.post("/api/parent/suggestions/{suggestion_id}/decline", response_model=schemas.Message)
+def decline_suggestion(suggestion_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    db.delete(owned_suggestion(db, suggestion_id, current_user))
+    db.commit()
+    return {"message": "Idea declined."}

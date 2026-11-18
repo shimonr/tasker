@@ -3,11 +3,13 @@ import userEvent from '@testing-library/user-event'
 import {
   advanceTask,
   approveOccurrence,
+  approveSuggestion,
   approveTask,
   createChild,
   createInviteCode,
   createReward,
   createTask,
+  declineSuggestion,
   deleteReward,
   deleteTask,
   fetchChildren,
@@ -17,6 +19,8 @@ import {
   fetchRedemptions,
   fetchRewards,
   fetchStats,
+  fetchSuggestions,
+  fetchTaskBank,
   fetchTaskLogs,
   fetchWeek,
   fulfillRedemption,
@@ -28,7 +32,7 @@ import {
   updateTaskStatus,
 } from '../api'
 import ParentDashboard from './ParentDashboard'
-import type { FamilyView, ParentStats, WeekView } from '../types'
+import type { FamilyView, ParentStats, Suggestion, WeekView } from '../types'
 import { assignment, leo, mia, occurrence, parent, recurringTask, redemption, reward, rotatingTask, task } from '../test/fixtures'
 
 vi.mock('../api', () => ({
@@ -50,6 +54,10 @@ vi.mock('../api', () => ({
   fetchRedemptions: vi.fn(),
   fetchRewards: vi.fn(),
   fetchStats: vi.fn(),
+  fetchSuggestions: vi.fn(),
+  fetchTaskBank: vi.fn(),
+  approveSuggestion: vi.fn(),
+  declineSuggestion: vi.fn(),
   fetchTaskLogs: vi.fn(),
   fetchWeek: vi.fn(),
   fulfillRedemption: vi.fn(),
@@ -97,14 +105,18 @@ describe('ParentDashboard', () => {
     vi.mocked(fetchRedemptions).mockResolvedValue([])
     vi.mocked(fetchWeek).mockResolvedValue(week())
     vi.mocked(fetchPushConfig).mockResolvedValue({ public_key: null })
+    vi.mocked(fetchSuggestions).mockResolvedValue([])
+    vi.mocked(fetchTaskBank).mockResolvedValue([])
     for (const fn of [
       advanceTask,
       approveOccurrence,
+      approveSuggestion,
       approveTask,
       createChild,
       createInviteCode,
       createReward,
       createTask,
+      declineSuggestion,
       deleteReward,
       deleteTask,
       fulfillRedemption,
@@ -259,6 +271,7 @@ describe('ParentDashboard', () => {
     await userEvent.type(within(form).getByLabelText('Full name'), 'Zoe Rivera')
     await userEvent.type(within(form).getByLabelText('Email'), 'zoe@example.com')
     await userEvent.type(within(form).getByLabelText('Password (8+ characters)'), 'long-password')
+    expect(within(form).getByText(/Without an email, Mom's email gets the account welcome/)).toBeInTheDocument()
     await userEvent.click(within(form).getByLabelText('🐙'))
     await userEvent.click(within(form).getByRole('button', { name: '✨ Add kid' }))
     expect(createChild).toHaveBeenCalledWith({
@@ -272,6 +285,18 @@ describe('ParentDashboard', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Kid added!')
     expect(screen.queryByRole('form', { name: 'Add a kid' })).not.toBeInTheDocument()
     expect(fetchChildren).toHaveBeenCalledTimes(2)
+  })
+
+  it('adds a kid without an email, and says a parent gets the welcome when the parent has no name', async () => {
+    render(<ParentDashboard user={{ ...parent, full_name: null }} onLogout={vi.fn()} />)
+    await screen.findByRole('heading', { name: 'Tidy room' })
+    await userEvent.click(screen.getByRole('button', { name: '➕ Add a kid' }))
+    const form = screen.getByRole('form', { name: 'Add a kid' })
+    expect(within(form).getByText(/Without an email, a parent's email gets the account welcome/)).toBeInTheDocument()
+    await userEvent.type(within(form).getByLabelText('Full name'), 'Max')
+    await userEvent.type(within(form).getByLabelText('Password (8+ characters)'), 'long-password')
+    await userEvent.click(within(form).getByRole('button', { name: '✨ Add kid' }))
+    expect(createChild).toHaveBeenCalledWith(expect.objectContaining({ full_name: 'Max', email: null }))
   })
 
   it('keeps the add-a-kid form open when the server refuses', async () => {
@@ -331,6 +356,42 @@ describe('ParentDashboard', () => {
   it('hides the approvals section when nothing is waiting', async () => {
     await renderDashboard()
     expect(screen.queryByRole('region', { name: /Waiting for your yes/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
+  })
+
+  it('lists mission ideas from kids, then approves one and declines another', async () => {
+    const ideas: Suggestion[] = [
+      { id: 6, title: 'Wash the car', description: 'Inside too', child_id: mia.id, child_name: 'Mia', created_at: '2026-01-05T09:00:00Z' },
+      { id: 7, title: 'Make pancakes', description: null, child_id: leo.id, child_name: 'leo', created_at: '2026-01-04T09:00:00Z' },
+    ]
+    vi.mocked(fetchSuggestions).mockResolvedValue(ideas)
+    vi.mocked(approveSuggestion).mockResolvedValue(task({ id: 9, title: 'Wash the car' }))
+    await renderDashboard()
+    const inbox = screen.getByRole('region', { name: /Ideas from your kids \(2\)/ })
+    const items = within(inbox).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('Mia suggests “Wash the car”Inside too')
+    expect(items[1]).toHaveTextContent('leo suggests “Make pancakes”')
+
+    vi.mocked(fetchSuggestions).mockResolvedValue([ideas[1]])
+    await userEvent.click(within(items[0]).getByRole('button', { name: '✅ Approve' }))
+    expect(approveSuggestion).toHaveBeenCalledWith(6)
+    expect(await screen.findByRole('status')).toHaveTextContent('Mission added! 💡')
+    expect(fetchParentTasks).toHaveBeenCalledTimes(2)
+    expect(await screen.findByRole('region', { name: /Ideas from your kids \(1\)/ })).toBeInTheDocument()
+
+    vi.mocked(fetchSuggestions).mockResolvedValue([])
+    await userEvent.click(within(screen.getByRole('region', { name: /Ideas from your kids/ })).getByRole('button', { name: '✖️ Decline' }))
+    expect(declineSuggestion).toHaveBeenCalledWith(7)
+    expect(await screen.findByText(/Idea declined/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
+  })
+
+  it('shows why a mission idea could not be approved', async () => {
+    vi.mocked(fetchSuggestions).mockResolvedValue([{ id: 6, title: 'Wash the car', description: null, child_id: mia.id, child_name: 'Mia', created_at: '2026-01-05T09:00:00Z' }])
+    vi.mocked(approveSuggestion).mockRejectedValue(new Error('This idea was already handled.'))
+    await renderDashboard()
+    await userEvent.click(screen.getByRole('button', { name: '✅ Approve' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('already handled')
   })
 
   it('lists rewards and hands over a requested reward', async () => {

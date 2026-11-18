@@ -1,11 +1,12 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { changePassword, createUser, deleteUser, fetchAdminFamilies, fetchUsers, resetPassword, updateUser } from '../api'
-import type { FamilySummary, User, UserRole } from '../types'
+import type { FamilySummary, NewUser, User, UserRole } from '../types'
+import EmojiPicker, { DEFAULT_AVATAR } from '../components/EmojiPicker'
 import FormField from '../components/FormField'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
 import { useToast } from '../components/Toast'
-import { avatarFor, userName } from '../lib/tasks'
+import { avatarFor, kidEmailHint, userName } from '../lib/tasks'
 
 interface AdminPageProps {
   user: User
@@ -19,7 +20,7 @@ const ROLES: { value: UserRole; label: string }[] = [
   { value: 'admin', label: '🛡️ Admin' },
 ]
 const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.value, r.label])) as Record<UserRole, string>
-const emptyAccount = { username: '', email: '', full_name: '', role: 'parent' as UserRole, password: '', family_id: '' }
+const emptyAccount = { username: '', email: '', full_name: '', role: 'parent' as UserRole, password: '', family_id: '', avatar: DEFAULT_AVATAR }
 const blankPasswords = { current: '', next: '', repeat: '' }
 
 export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps) {
@@ -47,9 +48,10 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
 
   const handleCreate = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const { family_id, ...rest } = account
+    const { family_id, email, ...rest } = account
+    const body: NewUser = { ...rest, email: email || null }
     return attempt(async () => {
-      await createUser(account.role === 'child' ? { ...rest, family_id: Number(family_id) } : rest)
+      await createUser(account.role === 'child' ? { ...body, family_id: Number(family_id) } : body)
       setAccount(emptyAccount)
       await load()
     }, 'Account created! A welcome email is on its way.')
@@ -76,12 +78,12 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
 
   const startEdit = (target: User) => {
     setEditingId(target.id)
-    setDraft({ username: target.username ?? '', email: target.email, full_name: target.full_name ?? '', role: target.role })
+    setDraft({ username: target.username ?? '', email: target.email ?? '', full_name: target.full_name ?? '', role: target.role })
   }
 
   const saveEdit = (userId: number) =>
     attempt(async () => {
-      await updateUser(userId, draft)
+      await updateUser(userId, { ...draft, email: draft.email || null })
       setEditingId(null)
       await load()
     }, 'Saved!')
@@ -102,8 +104,30 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
       <section className="grid gap-6 lg:grid-cols-2">
         <form className="card space-y-3 border-leaf-200" onSubmit={handleCreate} aria-label="Create account">
           <h2 className="text-2xl text-grape-900">➕ Add a family member</h2>
+          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
+            {ROLES.map((role) => (
+              <label key={role.value} className="choice text-sm">
+                <input type="radio" name="new-role" className="sr-only" checked={account.role === role.value} onChange={() => setAccount({ ...account, role: role.value })} />
+                {role.label}
+              </label>
+            ))}
+          </div>
           <input aria-label="Username" placeholder="Username" autoCapitalize="none" value={account.username} onChange={(e) => setAccount({ ...account, username: e.target.value })} className="input" />
-          <input aria-label="Email" type="email" placeholder="Email" required value={account.email} onChange={(e) => setAccount({ ...account, email: e.target.value })} className="input" />
+          <input
+            aria-label="Email"
+            aria-describedby={account.role === 'child' ? 'new-email-hint' : undefined}
+            type="email"
+            placeholder="Email"
+            required={account.role !== 'child'}
+            value={account.email}
+            onChange={(e) => setAccount({ ...account, email: e.target.value })}
+            className="input"
+          />
+          {account.role === 'child' && (
+            <p id="new-email-hint" className="-mt-1 text-sm text-grape-700">
+              {kidEmailHint()}
+            </p>
+          )}
           <input aria-label="Full name" placeholder="Full name" value={account.full_name} onChange={(e) => setAccount({ ...account, full_name: e.target.value })} className="input" />
           <input
             aria-label="Password"
@@ -116,14 +140,7 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
             onChange={(e) => setAccount({ ...account, password: e.target.value })}
             className="input"
           />
-          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
-            {ROLES.map((role) => (
-              <label key={role.value} className="choice text-sm">
-                <input type="radio" name="new-role" className="sr-only" checked={account.role === role.value} onChange={() => setAccount({ ...account, role: role.value })} />
-                {role.label}
-              </label>
-            ))}
-          </div>
+          <EmojiPicker value={account.avatar} onChange={(avatar) => setAccount({ ...account, avatar })} />
           {account.role === 'child' && (
             <select aria-label="Family" required value={account.family_id} onChange={(e) => setAccount({ ...account, family_id: e.target.value })} className="input">
               <option value="" disabled>
@@ -148,11 +165,13 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
             <option value="" disabled>
               Choose someone…
             </option>
-            {users.map((u) => (
-              <option key={u.id} value={u.email}>
-                {userName(u)} ({u.email})
-              </option>
-            ))}
+            {users
+              .filter((u): u is User & { email: string } => Boolean(u.email))
+              .map((u) => (
+                <option key={u.id} value={u.email}>
+                  {userName(u)} ({u.email})
+                </option>
+              ))}
           </select>
           <input
             aria-label="New password"
@@ -247,9 +266,12 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
                     <p className="truncate text-lg font-bold text-grape-900">
                       {userName(u)} {u.username && <span className="font-normal text-grape-400">@{u.username}</span>}
                     </p>
-                    <p className="truncate text-sm text-grape-700">{u.email}</p>
+                    <p className="truncate text-sm text-grape-700">{u.email || 'No email'}</p>
                     <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-grape-400">
                       <span className="chip bg-white py-0.5 text-grape-700">{ROLE_LABEL[u.role]}</span>
+                      <span className={`chip py-0.5 ${u.email_verified ? 'bg-leaf-100 text-leaf-600' : 'bg-sunny-100 text-sunny-500'}`}>
+                        {u.email_verified ? '✅ Verified' : '⏳ Not verified'}
+                      </span>
                       {u.family_name && <span className="chip bg-white py-0.5 text-grape-700">🏠 {u.family_name}</span>}
                       Joined {new Date(u.created_at).toLocaleDateString()}
                     </p>

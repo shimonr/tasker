@@ -22,6 +22,7 @@ describe('SignupPage', () => {
     await userEvent.type(screen.getByLabelText('Family name'), 'The Riveras')
     await userEvent.type(screen.getByLabelText('Your name'), 'Mom Rivera')
     await userEvent.type(screen.getByLabelText('Email'), 'mom@example.com')
+    await userEvent.click(screen.getByLabelText('🦄'))
     await userEvent.type(screen.getByLabelText('Password (8+ characters)'), 'long-password')
     await userEvent.click(screen.getByRole('button', { name: '🏡 Create our family' }))
     expect(signup).toHaveBeenCalledWith({
@@ -30,6 +31,7 @@ describe('SignupPage', () => {
       email: 'mom@example.com',
       username: undefined,
       password: 'long-password',
+      avatar: '🦄',
     })
     expect(await screen.findByRole('heading', { name: 'Check your inbox' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('We sent a link to mom@example.com.')
@@ -58,7 +60,7 @@ describe('SignupPage', () => {
     await userEvent.type(screen.getByLabelText('Username (optional)'), 'mom')
     await userEvent.type(screen.getByLabelText('Password (8+ characters)'), 'long-password')
     await userEvent.click(screen.getByRole('button', { name: '🏡 Create our family' }))
-    expect(signup).toHaveBeenLastCalledWith(expect.objectContaining({ username: 'mom' }))
+    expect(signup).toHaveBeenLastCalledWith(expect.objectContaining({ username: 'mom', avatar: '🦊' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not validate credentials')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '🏡 Create our family' })).toBeEnabled()
@@ -108,11 +110,31 @@ describe('JoinPage', () => {
       email: 'mia@example.com',
       username: undefined,
       password: 'long-password',
+      avatar: '🦊',
     })
     expect(await screen.findByRole('heading', { name: 'Check your inbox' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('mia@example.com')
     expect(screen.queryByRole('form', { name: 'Join a family' })).not.toBeInTheDocument()
     expect(localStorage.getItem(TOKEN_KEY)).toBeNull()
+  })
+
+  it('lets a kid join without an email, which sends null and skips the inbox step', async () => {
+    vi.mocked(joinFamily).mockResolvedValue({ message: 'Your account is ready.' })
+    inRouter(<JoinPage />, '/join?code=ABC123')
+    expect(screen.getByRole('form', { name: 'Join a family' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toBeRequired()
+    expect(screen.queryByText(/Without an email/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByLabelText('🌟 Kid'))
+    expect(screen.getByLabelText('Email')).not.toBeRequired()
+    expect(screen.getByText(/Optional. Without an email, a parent's email gets the account welcome/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Your name'), 'Max')
+    await userEvent.type(screen.getByLabelText('Password (8+ characters)'), 'long-password')
+    await userEvent.click(screen.getByRole('button', { name: '🎟️ Join the family' }))
+    expect(joinFamily).toHaveBeenCalledWith(expect.objectContaining({ role: 'child', full_name: 'Max', email: null }))
+    expect(await screen.findByRole('heading', { name: "You're in!" })).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Join a family' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Check your inbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/login')
   })
 
   it('joins as a parent with a typed code, and reports a bad code', async () => {

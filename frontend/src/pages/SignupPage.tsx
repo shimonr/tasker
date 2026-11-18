@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { signup } from '../api'
 import AuthLayout from '../components/AuthLayout'
 import CheckInbox from '../components/CheckInbox'
+import EmojiPicker, { DEFAULT_AVATAR } from '../components/EmojiPicker'
 import FormField from '../components/FormField'
 import type { SignupInput } from '../types'
 
@@ -11,6 +12,7 @@ const BLANK: SignupInput = { family_name: '', full_name: '', email: '', username
 /** Create a new family and its first parent account. The account signs in after its email is confirmed. */
 export default function SignupPage() {
   const [form, setForm] = useState(BLANK)
+  const [avatar, setAvatar] = useState(DEFAULT_AVATAR)
   const [sentTo, setSentTo] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -22,7 +24,7 @@ export default function SignupPage() {
     setError('')
     setLoading(true)
     try {
-      await signup({ ...form, username: form.username || undefined })
+      await signup({ ...form, username: form.username || undefined, avatar })
       setSentTo(form.email)
     } catch (err) {
       setError((err as Error).message)
@@ -49,6 +51,7 @@ export default function SignupPage() {
               value={form.username}
               onChange={update('username')}
             />
+            <EmojiPicker value={avatar} onChange={setAvatar} />
             <FormField
               id="signup-password"
               type="password"

@@ -33,6 +33,22 @@ describe('AddKidForm', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ username: 'mia', avatar: '🦄' }))
   })
 
+  it('sends no email when it is left blank, and names the parent in the hint', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    render(<AddKidForm parentName="Mom" onSubmit={onSubmit} onCancel={vi.fn()} />)
+    expect(screen.getByLabelText('Email')).not.toBeRequired()
+    expect(screen.getByLabelText('Email')).toHaveAccessibleDescription("Optional. Without an email, Mom's email gets the account welcome and no mission emails are sent.")
+    await userEvent.type(screen.getByLabelText('Full name'), 'Max')
+    await userEvent.type(screen.getByLabelText('Password (8+ characters)'), 'long-password')
+    await userEvent.click(screen.getByRole('button', { name: '✨ Add kid' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ full_name: 'Max', email: null }))
+  })
+
+  it('uses the generic hint when the parent name is not known', () => {
+    render(<AddKidForm onSubmit={vi.fn()} onCancel={vi.fn()} />)
+    expect(screen.getByLabelText('Email')).toHaveAccessibleDescription(/Without an email, a parent's email gets the account welcome/)
+  })
+
   it('cannot be sent twice while it is being saved', async () => {
     let finish: (value: unknown) => void = () => {}
     const onSubmit = vi.fn(() => new Promise((resolve) => (finish = resolve)))

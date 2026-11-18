@@ -7,10 +7,11 @@ import {
   fetchChildStats,
   fetchChildTasks,
   redeemReward,
+  suggestMission,
   updateProfile,
   updateTaskStatus,
 } from '../api'
-import type { ChildStats, ProfileUpdate, Redemption, Reward, Task, User } from '../types'
+import type { ChildStats, ProfileUpdate, Redemption, Reward, SuggestionInput, Task, User } from '../types'
 import BadgeGrid from '../components/BadgeGrid'
 import Confetti from '../components/Confetti'
 import Modal from '../components/Modal'
@@ -19,6 +20,7 @@ import NotificationToggle from '../components/NotificationToggle'
 import ProfileEditor from '../components/ProfileEditor'
 import RedemptionList from '../components/RedemptionList'
 import RewardShop from '../components/RewardShop'
+import SuggestMissionForm from '../components/SuggestMissionForm'
 import TaskCard from '../components/TaskCard'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
@@ -50,6 +52,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const [loaded, setLoaded] = useState(false)
   const [celebrations, setCelebrations] = useState(0)
   const [editingProfile, setEditingProfile] = useState(false)
+  const [suggesting, setSuggesting] = useState(false)
   const { toast, attempt, notify } = useToast()
 
   const load = useCallback(async () => {
@@ -78,6 +81,10 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
 
   const redeem = (reward: Reward) =>
     attempt(() => redeemReward(reward.id).then(load), `${reward.name} requested! A grown-up will hand it over 🎁`)
+
+  const sendSuggestion = async (suggestion: SuggestionInput) => {
+    if (await attempt(() => suggestMission(suggestion), 'Sent to your parent for approval 💌')) setSuggesting(false)
+  }
 
   const saveProfile = (profile: ProfileUpdate) =>
     attempt(async () => {
@@ -109,9 +116,14 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
           <div className="min-w-0 flex-1">
             <h1 className="text-3xl text-grape-900 sm:text-4xl">Hi {userName(user).split(' ')[0]}! 👋</h1>
             <p className="text-grape-700">Ready for today's adventure?</p>
-            <button type="button" className="btn-ghost btn-sm mt-2" onClick={() => setEditingProfile(true)}>
-              ✏️ Edit my look
-            </button>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setEditingProfile(true)}>
+                ✏️ Edit my look
+              </button>
+              <button type="button" className="btn-sunny btn-sm" onClick={() => setSuggesting(true)}>
+                💡 Suggest a mission
+              </button>
+            </div>
           </div>
         </div>
         <div className="mt-5 grid grid-cols-3 gap-3">
@@ -198,6 +210,12 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
       {editingProfile && (
         <Modal title="My look" subtitle="Make it yours" onClose={() => setEditingProfile(false)}>
           <ProfileEditor user={user} onSave={saveProfile} />
+        </Modal>
+      )}
+
+      {suggesting && (
+        <Modal title="Suggest a mission" subtitle="Your idea goes to a grown-up" onClose={() => setSuggesting(false)}>
+          <SuggestMissionForm onSubmit={sendSuggestion} onCancel={() => setSuggesting(false)} />
         </Modal>
       )}
     </div>

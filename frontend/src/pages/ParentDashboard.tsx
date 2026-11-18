@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   advanceTask,
   approveOccurrence,
+  approveSuggestion,
   approveTask,
   createChild,
   createInviteCode,
   createTask,
+  declineSuggestion,
   deleteTask,
   fetchChildren,
   fetchFamily,
@@ -13,6 +15,7 @@ import {
   fetchRedemptions,
   fetchRewards,
   fetchStats,
+  fetchSuggestions,
   fetchTaskLogs,
   fulfillRedemption,
   rejectOccurrence,
@@ -21,7 +24,7 @@ import {
   updateTask,
   updateTaskStatus,
 } from '../api'
-import type { FamilyView, NewChild, ParentStats, Redemption, Reward, StatusLog, Task, TaskInput, TaskStatus, User } from '../types'
+import type { FamilyView, NewChild, ParentStats, Redemption, Reward, StatusLog, Suggestion, Task, TaskInput, TaskStatus, User } from '../types'
 import AddKidForm from '../components/AddKidForm'
 import Approvals from '../components/Approvals'
 import FamilyPanel from '../components/FamilyPanel'
@@ -30,6 +33,7 @@ import Navbar from '../components/Navbar'
 import NotificationToggle from '../components/NotificationToggle'
 import RedemptionList from '../components/RedemptionList'
 import RewardsManager from '../components/RewardsManager'
+import SuggestionInbox from '../components/SuggestionInbox'
 import TaskCard, { StatusPill } from '../components/TaskCard'
 import TaskForm from '../components/TaskForm'
 import TaskSections from '../components/TaskSections'
@@ -58,6 +62,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
   const [family, setFamily] = useState<FamilyView | null>(null)
   const [rewards, setRewards] = useState<Reward[]>([])
   const [redemptions, setRedemptions] = useState<Redemption[]>([])
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [version, setVersion] = useState(0)
   const [filter, setFilter] = useState<number | 'all'>('all')
   const [addingKid, setAddingKid] = useState(false)
@@ -70,13 +75,14 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
   const cancelDelete = () => setDeleting(null)
 
   const load = useCallback(async () => {
-    const [nextTasks, nextStats, nextKids, nextFamily, nextRewards, nextRedemptions] = await Promise.all([
+    const [nextTasks, nextStats, nextKids, nextFamily, nextRewards, nextRedemptions, nextSuggestions] = await Promise.all([
       fetchParentTasks(),
       fetchStats(),
       fetchChildren(),
       fetchFamily(),
       fetchRewards(),
       fetchRedemptions(),
+      fetchSuggestions(),
     ])
     setTasks(nextTasks)
     setStats(nextStats)
@@ -84,6 +90,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
     setFamily(nextFamily)
     setRewards(nextRewards)
     setRedemptions(nextRedemptions)
+    setSuggestions(nextSuggestions)
     setVersion((n) => n + 1)
   }, [])
 
@@ -121,6 +128,12 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
       if (item.kind === 'task') return approve ? approveTask(item.taskId, item.childId) : rejectTask(item.taskId, item.childId)
       return approve ? approveOccurrence(item.occurrenceId) : rejectOccurrence(item.occurrenceId)
     }, approve ? 'Stars awarded! ⭐' : 'Sent back to try again')
+
+  const decideSuggestion = (suggestion: Suggestion, approve: boolean) =>
+    refreshAfter(
+      () => (approve ? approveSuggestion(suggestion.id) : declineSuggestion(suggestion.id)),
+      approve ? 'Mission added! 💡' : 'Idea declined. Maybe next time!',
+    )
 
   const changedBy = (userId: number) => (userId === user.id ? userName(user) : nameFor(userId, kids))
   const visible = filter === 'all' ? tasks : tasks.filter((task) => task.assignments.some((a) => a.child_id === filter))
@@ -171,6 +184,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
 
       <NotificationToggle onNotify={notify} />
       <Approvals items={pendingApprovals(tasks, kids)} onDecide={decide} />
+      <SuggestionInbox suggestions={suggestions} onDecide={decideSuggestion} />
 
       <section className="mb-6 grid gap-6 lg:grid-cols-2">
         {family && <FamilyPanel family={family} onNotify={notify} onNewCode={() => refreshAfter(() => createInviteCode(), 'New invite code ready! 🎟️')} />}
@@ -179,7 +193,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
           <p className="mt-1 text-grape-700">Each kid gets their own login. They see only their own missions, stars and rewards.</p>
           {addingKid ? (
             <div className="mt-5">
-              <AddKidForm onSubmit={addKid} onCancel={() => setAddingKid(false)} />
+              <AddKidForm parentName={user.full_name?.split(' ')[0]} onSubmit={addKid} onCancel={() => setAddingKid(false)} />
             </div>
           ) : (
             <button type="button" className="btn-success mt-5 w-full sm:w-auto" onClick={() => setAddingKid(true)}>

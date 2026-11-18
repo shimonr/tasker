@@ -1,4 +1,5 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
+import { fetchTaskBank } from '../api'
 import type { Priority, Recurrence, Task, TaskInput, TaskType, User } from '../types'
 import { PRIORITY, RECURRENCE, TASK_TYPE, fromDateInput, kidEmoji, toDateInput, todayInput, userName } from '../lib/tasks'
 
@@ -21,8 +22,15 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskForm
   const [priority, setPriority] = useState<Priority>((editing?.priority as Priority) ?? 'Medium')
   const [childIds, setChildIds] = useState<number[]>(editing?.assignments.map((a) => a.child_id) ?? [])
   const [needsApproval, setNeedsApproval] = useState(editing?.requires_approval ?? false)
+  const [ideas, setIdeas] = useState<string[]>([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // A new task starts from the family's idea bank. If it cannot be loaded, the ideas row simply stays hidden.
+  useEffect(() => {
+    if (editing) return
+    fetchTaskBank().then(setIdeas).catch(() => {})
+  }, [editing])
 
   const toggleChild = (id: number) => setChildIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
 
@@ -83,6 +91,16 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel }: TaskForm
         </label>
         <input id="task-title" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Feed the cat 🐱" className="input" />
       </div>
+      {ideas.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Task ideas">
+          <span className="chip bg-sunny-200 text-grape-900">💡 Ideas</span>
+          {ideas.map((idea) => (
+            <button key={idea} type="button" className="chip bg-white py-2 text-grape-700 shadow-chunky hover:bg-grape-50" onClick={() => setTitle(idea)}>
+              {idea}
+            </button>
+          ))}
+        </div>
+      )}
       <div>
         <label className="label" htmlFor="task-description">
           Details (optional)

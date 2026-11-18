@@ -3,8 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { joinFamily } from '../api'
 import AuthLayout from '../components/AuthLayout'
 import CheckInbox from '../components/CheckInbox'
+import EmojiPicker, { DEFAULT_AVATAR } from '../components/EmojiPicker'
 import FormField from '../components/FormField'
 import type { JoinInput } from '../types'
+import { kidEmailHint } from '../lib/tasks'
 
 const ROLES: { value: JoinInput['role']; label: string }[] = [
   { value: 'parent', label: '🦸 Parent' },
@@ -14,7 +16,7 @@ const ROLES: { value: JoinInput['role']; label: string }[] = [
 /** Join an existing family with its invite code, as a parent or a kid. The account signs in after its email is confirmed. */
 export default function JoinPage() {
   const [params] = useSearchParams()
-  const [form, setForm] = useState<JoinInput>({
+  const [form, setForm] = useState<Omit<JoinInput, 'email'> & { email: string }>({
     invite_code: params.get('code') ?? '',
     role: 'parent',
     full_name: '',
@@ -22,7 +24,9 @@ export default function JoinPage() {
     username: '',
     password: '',
   })
-  const [sentTo, setSentTo] = useState('')
+  const [avatar, setAvatar] = useState(DEFAULT_AVATAR)
+  /** Set once the account exists: the email to confirm, or null for a kid without email, who is ready to sign in. */
+  const [joined, setJoined] = useState<{ email: string | null } | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -33,9 +37,10 @@ export default function JoinPage() {
     event.preventDefault()
     setError('')
     setLoading(true)
+    const email = form.email || null
     try {
-      await joinFamily({ ...form, username: form.username || undefined })
-      setSentTo(form.email)
+      await joinFamily({ ...form, email, username: form.username || undefined, avatar })
+      setJoined({ email })
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -45,20 +50,21 @@ export default function JoinPage() {
 
   return (
     <AuthLayout title="Join the family 🎟️" subtitle="Use the invite link from a grown-up in your family.">
-      {sentTo ? (
-        <CheckInbox email={sentTo} />
+      {joined ? (
+        joined.email ? (
+          <CheckInbox email={joined.email} />
+        ) : (
+          <div role="status" className="mt-6 space-y-3 rounded-3xl bg-leaf-50 px-5 py-6 text-center">
+            <p className="text-5xl" aria-hidden="true">
+              🎉
+            </p>
+            <h2 className="text-2xl text-grape-900">You're in!</h2>
+            <p className="font-semibold text-leaf-600">Your account is ready. Sign in to start your missions.</p>
+          </div>
+        )
       ) : (
         <>
           <form className="mt-6 space-y-4" onSubmit={handleSubmit} aria-label="Join a family">
-            <FormField
-              id="invite-code"
-              label="Invite code"
-              required
-              autoCapitalize="characters"
-              autoComplete="off"
-              value={form.invite_code}
-              onChange={update('invite_code')}
-            />
             <fieldset>
               <legend className="label">I'm joining as</legend>
               <div className="grid grid-cols-2 gap-2">
@@ -76,8 +82,26 @@ export default function JoinPage() {
                 ))}
               </div>
             </fieldset>
+            <FormField
+              id="invite-code"
+              label="Invite code"
+              required
+              autoCapitalize="characters"
+              autoComplete="off"
+              value={form.invite_code}
+              onChange={update('invite_code')}
+            />
             <FormField id="join-full-name" label="Your name" required maxLength={100} value={form.full_name} onChange={update('full_name')} />
-            <FormField id="join-email" type="email" autoComplete="email" label="Email" required value={form.email} onChange={update('email')} />
+            <FormField
+              id="join-email"
+              type="email"
+              autoComplete="email"
+              label="Email"
+              required={form.role === 'parent'}
+              hint={form.role === 'child' ? kidEmailHint() : undefined}
+              value={form.email}
+              onChange={update('email')}
+            />
             <FormField
               id="join-username"
               label="Username (optional)"
@@ -86,6 +110,7 @@ export default function JoinPage() {
               value={form.username}
               onChange={update('username')}
             />
+            <EmojiPicker value={avatar} onChange={setAvatar} />
             <FormField
               id="join-password"
               type="password"

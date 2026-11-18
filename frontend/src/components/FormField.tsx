@@ -1,13 +1,18 @@
 import type { InputHTMLAttributes } from 'react'
 
-/** A labelled text-style input with the shared look. */
-export default function FormField({ id, label, ...input }: { id: string; label: string } & InputHTMLAttributes<HTMLInputElement>) {
+/** A labelled text-style input with the shared look, and an optional hint under it. */
+export default function FormField({ id, label, hint, ...input }: { id: string; label: string; hint?: string } & InputHTMLAttributes<HTMLInputElement>) {
   return (
     <div>
       <label className="label" htmlFor={id}>
         {label}
       </label>
-      <input id={id} className="input" {...input} />
+      <input id={id} className="input" aria-describedby={hint ? `${id}-hint` : undefined} {...input} />
+      {hint && (
+        <p id={`${id}-hint`} className="mt-1 text-sm text-grape-700">
+          {hint}
+        </p>
+      )}
     </div>
   )
 }

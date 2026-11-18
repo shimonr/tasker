@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { completeOccurrence, completeTask, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchPushConfig, redeemReward, updateProfile, updateTaskStatus } from '../api'
+import { completeOccurrence, completeTask, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchPushConfig, redeemReward, suggestMission, updateProfile, updateTaskStatus } from '../api'
 import ChildDashboard from './ChildDashboard'
 import { assignment, childStats, mia, occurrence, recurringTask, redemption, reward, task } from '../test/fixtures'
 
@@ -13,6 +13,7 @@ vi.mock('../api', () => ({
   completeOccurrence: vi.fn(),
   updateTaskStatus: vi.fn(),
   redeemReward: vi.fn(),
+  suggestMission: vi.fn(),
   updateProfile: vi.fn(),
   fetchPushConfig: vi.fn(),
   subscribePush: vi.fn(),
@@ -216,5 +217,34 @@ describe('ChildDashboard', () => {
     expect(onUserChange).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('sends a mission idea to a grown-up and closes the form', async () => {
+    vi.mocked(suggestMission).mockResolvedValue({ id: 1, title: 'Wash the car', description: null, child_id: mia.id, child_name: 'Mia', created_at: '2026-01-05T09:00:00Z' })
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: '💡 Suggest a mission' }))
+    const dialog = screen.getByRole('dialog', { name: 'Suggest a mission' })
+    await userEvent.type(within(dialog).getByLabelText('Mission idea'), 'Wash the car')
+    await userEvent.click(within(dialog).getByRole('button', { name: '💌 Send to my grown-up' }))
+    expect(suggestMission).toHaveBeenCalledWith({ title: 'Wash the car', description: null })
+    expect(await screen.findByRole('status')).toHaveTextContent('Sent to your parent for approval 💌')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps the idea open when it cannot be sent, and can be closed without sending', async () => {
+    vi.mocked(suggestMission).mockRejectedValueOnce(new Error("Can't reach the server. Check your connection and try again."))
+    renderDashboard()
+    await userEvent.click(await screen.findByRole('button', { name: '💡 Suggest a mission' }))
+    const dialog = screen.getByRole('dialog', { name: 'Suggest a mission' })
+    await userEvent.type(within(dialog).getByLabelText('Mission idea'), 'Wash the car')
+    await userEvent.click(within(dialog).getByRole('button', { name: '💌 Send to my grown-up' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the server")
+    expect(screen.getByRole('dialog', { name: 'Suggest a mission' })).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '💡 Suggest a mission' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Suggest a mission' })).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(suggestMission).toHaveBeenCalledTimes(1)
   })
 })

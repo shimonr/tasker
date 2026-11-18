@@ -25,6 +25,17 @@ BADGES = [
 # ---------------------------------------------------------------- users
 
 
+TASK_BANK = (
+    "Take out the garbage",
+    "Unload the dishwasher",
+    "Do homework",
+    "Clean room",
+    "Clean toilets",
+    "Vacuum",
+    "Water plants",
+)
+
+
 def display_name(user: models.User) -> str:
     return user.full_name or user.username or user.email
 
@@ -73,7 +84,7 @@ def find_identity_conflict(db: Session, email: Optional[str], username: Optional
 def add_user(
     db: Session,
     *,
-    email: str,
+    email: Optional[str],
     username: Optional[str],
     full_name: Optional[str],
     password: str,
@@ -121,6 +132,19 @@ def set_password(db: Session, user: models.User, new_password: str) -> None:
     user.hashed_password = auth.get_password_hash(new_password)
     user.token_version = (user.token_version or 0) + 1
     db.commit()
+
+
+def family_parents(db: Session, family_id: int) -> List[models.User]:
+    return db.query(models.User).filter(models.User.family_id == family_id, models.User.role == models.UserRole.parent).all()
+
+
+def prune_unverified_users(db: Session, now: datetime) -> None:
+    """Remove sign-ups that never confirmed their email within a week."""
+    cutoff = now - timedelta(days=7)
+    unverified = db.query(models.User).filter(models.User.email_verified.is_(False)).all()
+    for user in unverified:
+        if as_utc(user.created_at) < cutoff:
+            delete_user(db, user)
 
 
 def delete_user(db: Session, user: models.User) -> None:
