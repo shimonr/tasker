@@ -143,3 +143,39 @@ def test_parent_can_mark_an_awaiting_occurrence_done_directly(client, family):
     client.post(f"/api/occurrences/{occurrence_id}/complete", headers=family["kid_h"][0])
     set_done = client.put(f"/api/occurrences/{occurrence_id}/status", json={"status": "completed"}, headers=family["parent_h"]).json()
     assert set_done["awaiting_approval"] is False and set_done["status"] == "completed"
+
+
+def test_two_kids_on_one_task_each_wait_and_are_approved_separately(client, family):
+    ann, ben = family["kids"][0], family["kids"][1]
+    task = make_task(client, family, assignee_ids=[ann, ben])
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0])
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][1])
+
+    waiting = {a["child_id"]: a["awaiting_approval"] for a in client.get("/api/parent/tasks", headers=family["parent_h"]).json()[0]["assignments"]}
+    assert waiting == {ann: True, ben: True}
+
+    approved = client.post(f"/api/parent/tasks/{task['id']}/approve", json={"child_id": ann}, headers=family["parent_h"]).json()
+    by_kid = {a["child_id"]: a for a in approved["assignments"]}
+    assert by_kid[ann]["completed"] is True and by_kid[ann]["awaiting_approval"] is False
+    assert by_kid[ben]["completed"] is False and by_kid[ben]["awaiting_approval"] is True
+    assert stars(client, family["kid_h"][0]) == 3
+    assert stars(client, family["kid_h"][1]) == 0
+
+    rejected = client.post(f"/api/parent/tasks/{task['id']}/reject", json={"child_id": ben}, headers=family["parent_h"]).json()
+    by_kid = {a["child_id"]: a for a in rejected["assignments"]}
+    assert by_kid[ben]["completed"] is False and by_kid[ben]["awaiting_approval"] is False
+    assert stars(client, family["kid_h"][1]) == 0
+
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][1])
+    final = client.post(f"/api/parent/tasks/{task['id']}/approve", json={"child_id": ben}, headers=family["parent_h"]).json()
+    assert {a["child_id"]: a["completed"] for a in final["assignments"]} == {ann: True, ben: True}
+    assert stars(client, family["kid_h"][1]) == 3
+
+
+def test_a_parent_cannot_approve_a_kid_who_is_not_waiting(client, family):
+    ann, ben = family["kids"][0], family["kids"][1]
+    task = make_task(client, family, assignee_ids=[ann, ben])
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0])
+
+    assert client.post(f"/api/parent/tasks/{task['id']}/approve", json={"child_id": ben}, headers=family["parent_h"]).status_code == 400
+    assert stars(client, family["kid_h"][0]) == 0

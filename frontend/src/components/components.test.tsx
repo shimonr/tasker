@@ -9,6 +9,9 @@ import { useToast } from './Toast'
 import AuthLayout from './AuthLayout'
 import { mia, task } from '../test/fixtures'
 
+// The Navbar asks for the server's health; offline, it simply shows no chip.
+vi.mock('../api', () => ({ fetchHealth: vi.fn().mockRejectedValue(new Error('offline')) }))
+
 function ToastHarness({ action, success }: { action: () => Promise<unknown>; success?: string }) {
   const { toast, attempt, notify } = useToast()
   return (

@@ -6,6 +6,7 @@ import AllowanceTargetForm from './AllowanceTargetForm'
 import CoinChangeForm from './CoinChangeForm'
 import CoinChangeList from './CoinChangeList'
 import CoinProgress from './CoinProgress'
+import CollapsibleSection from './CollapsibleSection'
 import Modal from './Modal'
 
 interface AllowanceCardProps {
@@ -31,11 +32,8 @@ export default function AllowanceCard({ kids, allowances, run }: AllowanceCardPr
   const undo = (change: CoinChange) => run(() => deleteCoinChange(change.id), 'Coin change removed')
 
   return (
-    <section className="card mb-6 border-sunny-200" aria-labelledby="allowance-heading">
-      <h2 id="allowance-heading" className="text-2xl text-grape-900">
-        🪙 Allowance
-      </h2>
-      <p className="mb-4 mt-1 text-grape-700">Every star a kid earns is one gold coin. Reach the target before the period resets to earn the allowance.</p>
+    <CollapsibleSection id="parent-allowance" title="🪙 Allowance" className="card mb-6 border-sunny-200">
+      <p className="mb-4 text-grape-700">Every star a kid earns is one gold coin. Reach the target before the period resets to earn the allowance.</p>
       {kids.length === 0 ? (
         <p className="rounded-2xl bg-grape-50 px-4 py-3 text-grape-700">🌱 Add a kid and their gold coin allowance shows up here.</p>
       ) : (
@@ -89,6 +87,6 @@ export default function AllowanceCard({ kids, allowances, run }: AllowanceCardPr
           <CoinChangeForm onSubmit={(change) => addChange(giving, change)} onCancel={() => setGiving(null)} />
         </Modal>
       )}
-    </section>
+    </CollapsibleSection>
   )
 }

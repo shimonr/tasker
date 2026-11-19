@@ -143,10 +143,22 @@ class UserUpdate(_UserFields):
     role: Optional[UserRole] = None
 
 
+class PhotoUpload(BaseModel):
+    data_url: str = Field(max_length=300_000)
+
+    @field_validator("data_url")
+    @classmethod
+    def must_be_a_picture(cls, value: str) -> str:
+        if not value.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")):
+            raise ValueError("Upload a JPEG, PNG or WebP picture.")
+        return value
+
+
 class UserRead(ORMModel):
     id: int
     email: Optional[str] = None
     email_verified: bool
+    avatar_photo: Optional[str] = None
     username: Optional[str] = None
     full_name: Optional[str] = None
     role: UserRole

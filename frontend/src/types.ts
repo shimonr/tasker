@@ -11,6 +11,8 @@ export interface User {
   family_id?: number | null
   family_name?: string | null
   avatar?: string | null
+  /** A profile photo as a data URL; when set, it replaces the emoji avatar. */
+  avatar_photo?: string | null
   color?: string | null
   email_verified: boolean
 }
@@ -18,6 +20,13 @@ export interface User {
 export interface Token {
   access_token: string
   token_type: string
+}
+
+/** GET /api/health: the server's version and its environment name (from APP_ENV, e.g. "prod", "qa", "development"). */
+export interface Health {
+  status: string
+  version: string
+  environment: string
 }
 
 export interface SignupInput {

@@ -327,6 +327,22 @@ def read_current_user(current_user: models.User = Depends(deps.get_current_user)
     return current_user
 
 
+@app.put("/api/me/photo", response_model=schemas.UserRead)
+def upload_photo(body: schemas.PhotoUpload, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    current_user.avatar_photo = body.data_url
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+
+
+@app.delete("/api/me/photo", response_model=schemas.UserRead)
+def remove_photo(current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    current_user.avatar_photo = None
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+
+
 @app.post("/api/me/password", response_model=schemas.Token)
 def change_password(body: schemas.PasswordChange, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
     if not auth.verify_password(body.current_password, current_user.hashed_password):

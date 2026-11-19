@@ -17,11 +17,13 @@ const run = vi.fn(async (action: () => Promise<unknown>) => {
   }
 })
 
+const onAddKid = vi.fn()
+
 const unverifiedParent: User = { ...parent, id: 4, full_name: 'Dad Rivera', email: 'dad@example.com', email_verified: false }
 const noEmailKid: User = { ...leo, email: null }
 const family: FamilyView = { id: 1, name: 'The Riveras', invite_code: 'Ab 1/2', members: [parent, { ...mia, color: '#123456' }, noEmailKid, unverifiedParent] }
 
-const renderPanel = (members = family.members) => render(<FamilyPanel family={{ ...family, members }} currentUserId={parent.id} run={run} onNotify={vi.fn()} />)
+const renderPanel = (members = family.members) => render(<FamilyPanel family={{ ...family, members }} currentUserId={parent.id} run={run} onNotify={vi.fn()} onAddKid={onAddKid} />)
 
 const memberRow = (name: string) =>
   within(screen.getByRole('list', { name: 'Family members' }))
@@ -41,7 +43,7 @@ describe('FamilyPanel', () => {
 
   it('shows the family, its link and everyone in it with their email status', () => {
     renderPanel()
-    expect(screen.getByRole('heading', { name: '🏠 The Riveras' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /🏠 The Riveras/ })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveValue(inviteLink('Ab 1/2'))
     expect(screen.getByRole('heading', { name: 'Family members (4)' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /invite code/i })).not.toBeInTheDocument()
@@ -56,11 +58,25 @@ describe('FamilyPanel', () => {
     expect(members[3]).toHaveTextContent('⏳ Not verified')
   })
 
+  it('shows each member’s photo when they have one, and their emoji otherwise', () => {
+    renderPanel([parent, { ...mia, avatar_photo: 'data:image/png;base64,AAAA' }])
+    expect(memberRow('Mia')!.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,AAAA')
+    expect(memberRow('Mom Rivera')!.querySelector('img')).not.toBeInTheDocument()
+    expect(memberRow('Mom Rivera')!.querySelector('span[aria-hidden]')).toHaveTextContent('🐼')
+  })
+
+  it('opens the add-a-kid form from beside the add-a-parent button', async () => {
+    renderPanel()
+    await userEvent.click(screen.getByRole('button', { name: '➕ Add a kid' }))
+    expect(onAddKid).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('copies the link and says so, or explains when the browser refuses', async () => {
     const onNotify = vi.fn()
     const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('no'))
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    render(<FamilyPanel family={family} currentUserId={parent.id} run={run} onNotify={onNotify} />)
+    render(<FamilyPanel family={family} currentUserId={parent.id} run={run} onNotify={onNotify} onAddKid={vi.fn()} />)
     await userEvent.click(screen.getByRole('button', { name: '📋 Copy link' }))
     expect(writeText).toHaveBeenCalledWith(inviteLink('Ab 1/2'))
     expect(onNotify).toHaveBeenLastCalledWith('Invite link copied! 📋')

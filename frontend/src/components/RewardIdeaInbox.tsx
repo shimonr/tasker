@@ -1,4 +1,5 @@
 import type { RewardSuggestion } from '../types'
+import CollapsibleSection from './CollapsibleSection'
 
 interface RewardIdeaInboxProps {
   suggestions: RewardSuggestion[]
@@ -9,11 +10,8 @@ interface RewardIdeaInboxProps {
 export default function RewardIdeaInbox({ suggestions, onDecide }: RewardIdeaInboxProps) {
   if (suggestions.length === 0) return null
   return (
-    <section className="card mb-6 border-sunny-300 bg-sunny-50" aria-labelledby="reward-ideas-heading">
-      <h2 id="reward-ideas-heading" className="text-2xl text-grape-900">
-        🎁 Reward ideas from your kids ({suggestions.length})
-      </h2>
-      <ul className="mt-4 space-y-3">
+    <CollapsibleSection id="parent-reward-ideas" title={`🎁 Reward ideas from your kids (${suggestions.length})`} className="card mb-6 border-sunny-300 bg-sunny-50">
+      <ul className="space-y-3">
         {suggestions.map((suggestion) => (
           <li key={suggestion.id} className="flex flex-col gap-3 rounded-2xl bg-white px-4 py-3 sm:flex-row sm:items-center">
             <div className="flex min-w-0 items-center gap-3 sm:flex-1">
@@ -38,6 +36,6 @@ export default function RewardIdeaInbox({ suggestions, onDecide }: RewardIdeaInb
           </li>
         ))}
       </ul>
-    </section>
+    </CollapsibleSection>
   )
 }

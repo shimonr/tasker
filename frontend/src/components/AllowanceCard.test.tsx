@@ -35,7 +35,7 @@ describe('AllowanceCard', () => {
 
   it('invites a parent to add a kid when there are none yet', () => {
     render(<AllowanceCard kids={[]} allowances={{}} run={run} />)
-    expect(screen.getByRole('heading', { name: '🪙 Allowance' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /🪙 Allowance/ })).toBeInTheDocument()
     expect(screen.getByText(/Add a kid and their gold coin allowance/)).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: "Kids' allowances" })).not.toBeInTheDocument()
   })

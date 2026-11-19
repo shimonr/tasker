@@ -7,6 +7,7 @@ import type {
   CoinChangeInput,
   FamilySummary,
   FamilyView,
+  Health,
   JoinInput,
   Message,
   NewChild,
@@ -107,6 +108,9 @@ export const resendVerification = (email: string) => data<Message>(api.post('/au
 export const changePassword = (currentPassword: string, newPassword: string) =>
   data<Token>(api.post('/me/password', { current_password: currentPassword, new_password: newPassword }))
 export const updateProfile = (profile: ProfileUpdate) => data<User>(api.put('/me/profile', profile))
+export const uploadPhoto = (dataUrl: string) => data<User>(api.put('/me/photo', { data_url: dataUrl }))
+export const removePhoto = () => data<User>(api.delete('/me/photo'))
+export const fetchHealth = () => data<Health>(api.get('/health'))
 
 export const fetchUsers = () => data<User[]>(api.get('/admin/users'))
 export const createUser = (user: NewUser) => data<User>(api.post('/admin/users', user))

@@ -1,4 +1,5 @@
 import { dayLabel, type PendingApproval } from '../lib/tasks'
+import CollapsibleSection from './CollapsibleSection'
 
 interface ApprovalsProps {
   items: PendingApproval[]
@@ -9,11 +10,8 @@ interface ApprovalsProps {
 export default function Approvals({ items, onDecide }: ApprovalsProps) {
   if (items.length === 0) return null
   return (
-    <section className="card mb-6 border-sunny-300 bg-sunny-50" aria-labelledby="approvals-heading">
-      <h2 id="approvals-heading" className="text-2xl text-grape-900">
-        🛎️ Waiting for your yes ({items.length})
-      </h2>
-      <ul className="mt-4 space-y-3">
+    <CollapsibleSection id="parent-approvals" title={`⏳ Waiting for your OK (${items.length})`} className="card mb-6 border-sunny-300 bg-sunny-50">
+      <ul className="space-y-3">
         {items.map((item) => (
           <li key={item.key} className="flex flex-col gap-3 rounded-2xl bg-white px-4 py-3 sm:flex-row sm:items-center">
             <div className="min-w-0 sm:flex-1">
@@ -29,12 +27,12 @@ export default function Approvals({ items, onDecide }: ApprovalsProps) {
                 ✅ Approve
               </button>
               <button type="button" className="btn-ghost btn-sm" onClick={() => onDecide(item, false)}>
-                ✖️ Reject
+                ✖️ Decline
               </button>
             </div>
           </li>
         ))}
       </ul>
-    </section>
+    </CollapsibleSection>
   )
 }

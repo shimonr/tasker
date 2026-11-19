@@ -136,3 +136,66 @@ export const pendingApprovals = (tasks: Task[], kids: User[]): PendingApproval[]
             childId: a.child_id,
           })),
   )
+
+/** A kid's own status on a mission. "waiting" is a job a kid finished that a grown-up still has to approve. */
+export type TicketStatus = TaskStatus | 'waiting'
+
+export const TICKET_STATUS: Record<TicketStatus, { label: string; emoji: string; className: string }> = {
+  pending: { label: 'To do', emoji: '📌', className: STATUS.pending.className },
+  in_progress: { label: 'Working on it', emoji: '🚀', className: STATUS.in_progress.className },
+  waiting: { label: 'Waiting for your OK', emoji: '⏳', className: 'bg-sunny-100 text-sunny-500 ring-sunny-200' },
+  completed: { label: 'Done', emoji: '✅', className: STATUS.completed.className },
+  failed: { label: 'Missed', emoji: '😕', className: STATUS.failed.className },
+}
+
+/** The order of the status filter buttons. */
+export const TICKET_STATUSES: TicketStatus[] = ['pending', 'in_progress', 'waiting', 'completed', 'failed']
+
+export interface Ticket {
+  key: string
+  /** Null for a finished job whose kid is no longer on the mission. */
+  childId: number | null
+  who: string
+  status: TicketStatus
+  /** Set on a waiting ticket: the same item the Approvals list shows for it. */
+  approval?: PendingApproval
+}
+
+/** One ticket per kid on a mission, each with that kid's own status. A repeat has one shared occurrence per day, so its tickets follow that day. */
+export const ticketsFor = (task: Task, kids: User[]): Ticket[] => {
+  if (task.task_type !== 'recurring') {
+    return task.assignments.map((a): Ticket => {
+      const who = nameFor(a.child_id, kids)
+      const key = `task-${task.id}-${a.child_id}`
+      // A finished kid is done; a kid who asked for a yes waits; otherwise the mission's own status applies to them.
+      if (a.completed) return { key, childId: a.child_id, who, status: 'completed' }
+      if (a.awaiting_approval) {
+        return { key, childId: a.child_id, who, status: 'waiting', approval: { kind: 'task', key, who, title: task.title, taskId: task.id, childId: a.child_id } }
+      }
+      return { key, childId: a.child_id, who, status: task.status }
+    })
+  }
+
+  const current = currentOccurrence(task)
+  if (!current) {
+    return task.assignments.map((a): Ticket => ({ key: `task-${task.id}-${a.child_id}`, childId: a.child_id, who: nameFor(a.child_id, kids), status: 'pending' }))
+  }
+
+  // A repeat has one occurrence a day, so its tickets follow that day. Someone waiting who is not one of the mission's kids (or nobody recorded) still gets a ticket.
+  const kidIds: (number | null)[] = task.assignments.map((a) => a.child_id)
+  const finishedBy = current.completed_by ?? null
+  if (current.awaiting_approval && !kidIds.includes(finishedBy)) kidIds.push(finishedBy)
+  return kidIds.map((childId): Ticket => {
+    const who = childId === null ? 'A kid' : nameFor(childId, kids)
+    const key = `occurrence-${current.id}-${childId ?? 'someone'}`
+    if (current.awaiting_approval && childId === finishedBy) {
+      return { key, childId, who, status: 'waiting', approval: { kind: 'occurrence', key, who, title: task.title, occurrenceId: current.id, date: current.occurrence_date } }
+    }
+    // A finished repeat belongs to the kid who finished it, or to nobody on the mission (a grown-up ticked it off).
+    if (current.status === 'completed') {
+      const mine = childId === finishedBy || !kidIds.includes(finishedBy)
+      return { key, childId, who, status: mine ? 'completed' : 'pending' }
+    }
+    return { key, childId, who, status: current.status }
+  })
+}

@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { createUser, deleteUser, fetchAdminFamilies, fetchUsers, resetPassword, updateUser } from '../api'
 import type { FamilySummary, NewUser, User, UserRole } from '../types'
 import ChangePasswordCard from '../components/ChangePasswordCard'
+import CollapsibleSection from '../components/CollapsibleSection'
 import EmojiPicker, { DEFAULT_AVATAR } from '../components/EmojiPicker'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
@@ -89,101 +90,102 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
       <h1 className="mb-4 text-3xl text-grape-900">🛡️ Family control center</h1>
 
       <section className="grid gap-6 lg:grid-cols-2">
-        <form className="card space-y-3 border-leaf-200" onSubmit={handleCreate} aria-label="Create account">
-          <h2 className="text-2xl text-grape-900">➕ Add a family member</h2>
-          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
-            {ROLES.map((role) => (
-              <label key={role.value} className="choice text-sm">
-                <input type="radio" name="new-role" className="sr-only" checked={account.role === role.value} onChange={() => setAccount({ ...account, role: role.value })} />
-                {role.label}
-              </label>
-            ))}
-          </div>
-          <input aria-label="Username" placeholder="Username" autoCapitalize="none" value={account.username} onChange={(e) => setAccount({ ...account, username: e.target.value })} className="input" />
-          <input
-            aria-label="Email"
-            aria-describedby={account.role === 'child' ? 'new-email-hint' : undefined}
-            type="email"
-            placeholder="Email"
-            required={account.role !== 'child'}
-            value={account.email}
-            onChange={(e) => setAccount({ ...account, email: e.target.value })}
-            className="input"
-          />
-          {account.role === 'child' && (
-            <p id="new-email-hint" className="-mt-1 text-sm text-grape-700">
-              {kidEmailHint()}
-            </p>
-          )}
-          <input aria-label="Full name" placeholder="Full name" value={account.full_name} onChange={(e) => setAccount({ ...account, full_name: e.target.value })} className="input" />
-          <input
-            aria-label="Password"
-            type="password"
-            placeholder="Password (8+ characters)"
-            autoComplete="new-password"
-            minLength={8}
-            required
-            value={account.password}
-            onChange={(e) => setAccount({ ...account, password: e.target.value })}
-            className="input"
-          />
-          <EmojiPicker value={account.avatar} onChange={(avatar) => setAccount({ ...account, avatar })} />
-          {account.role === 'child' && (
-            <select aria-label="Family" required value={account.family_id} onChange={(e) => setAccount({ ...account, family_id: e.target.value })} className="input">
-              <option value="" disabled>
-                Choose a family…
-              </option>
-              {families.map((family) => (
-                <option key={family.id} value={family.id}>
-                  {family.name}
-                </option>
+        <CollapsibleSection id="admin-create" title="➕ Add a family member" className="card border-leaf-200">
+          <form className="space-y-3" onSubmit={handleCreate} aria-label="Create account">
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
+              {ROLES.map((role) => (
+                <label key={role.value} className="choice text-sm">
+                  <input type="radio" name="new-role" className="sr-only" checked={account.role === role.value} onChange={() => setAccount({ ...account, role: role.value })} />
+                  {role.label}
+                </label>
               ))}
-            </select>
-          )}
-          <button type="submit" className="btn-success w-full">
-            ✨ Create account
-          </button>
-        </form>
+            </div>
+            <input aria-label="Username" placeholder="Username" autoCapitalize="none" value={account.username} onChange={(e) => setAccount({ ...account, username: e.target.value })} className="input" />
+            <input
+              aria-label="Email"
+              aria-describedby={account.role === 'child' ? 'new-email-hint' : undefined}
+              type="email"
+              placeholder="Email"
+              required={account.role !== 'child'}
+              value={account.email}
+              onChange={(e) => setAccount({ ...account, email: e.target.value })}
+              className="input"
+            />
+            {account.role === 'child' && (
+              <p id="new-email-hint" className="-mt-1 text-sm text-grape-700">
+                {kidEmailHint()}
+              </p>
+            )}
+            <input aria-label="Full name" placeholder="Full name" value={account.full_name} onChange={(e) => setAccount({ ...account, full_name: e.target.value })} className="input" />
+            <input
+              aria-label="Password"
+              type="password"
+              placeholder="Password (8+ characters)"
+              autoComplete="new-password"
+              minLength={8}
+              required
+              value={account.password}
+              onChange={(e) => setAccount({ ...account, password: e.target.value })}
+              className="input"
+            />
+            <EmojiPicker value={account.avatar} onChange={(avatar) => setAccount({ ...account, avatar })} />
+            {account.role === 'child' && (
+              <select aria-label="Family" required value={account.family_id} onChange={(e) => setAccount({ ...account, family_id: e.target.value })} className="input">
+                <option value="" disabled>
+                  Choose a family…
+                </option>
+                {families.map((family) => (
+                  <option key={family.id} value={family.id}>
+                    {family.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button type="submit" className="btn-success w-full">
+              ✨ Create account
+            </button>
+          </form>
+        </CollapsibleSection>
 
-        <form className="card space-y-3 border-ocean-200" onSubmit={handleReset} aria-label="Reset password">
-          <h2 className="text-2xl text-grape-900">🔑 Reset a password</h2>
-          <p className="text-sm text-grape-700">Family members can also reset their own password from the sign-in page.</p>
-          <select aria-label="Account" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} className="input" required>
-            <option value="" disabled>
-              Choose someone…
-            </option>
-            {users
-              .filter((u): u is User & { email: string } => Boolean(u.email))
-              .map((u) => (
-                <option key={u.id} value={u.email}>
-                  {userName(u)} ({u.email})
-                </option>
-              ))}
-          </select>
-          <input
-            aria-label="New password"
-            type="password"
-            placeholder="New password (8+ characters)"
-            autoComplete="new-password"
-            minLength={8}
-            required
-            value={resetValue}
-            onChange={(e) => setResetValue(e.target.value)}
-            className="input"
-          />
-          <button type="submit" className="btn-primary w-full">
-            🔐 Set new password
-          </button>
-        </form>
+        <CollapsibleSection id="admin-reset" title="🔑 Reset a password" className="card border-ocean-200">
+          <form className="space-y-3" onSubmit={handleReset} aria-label="Reset password">
+            <p className="text-sm text-grape-700">Family members can also reset their own password from the sign-in page.</p>
+            <select aria-label="Account" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} className="input" required>
+              <option value="" disabled>
+                Choose someone…
+              </option>
+              {users
+                .filter((u): u is User & { email: string } => Boolean(u.email))
+                .map((u) => (
+                  <option key={u.id} value={u.email}>
+                    {userName(u)} ({u.email})
+                  </option>
+                ))}
+            </select>
+            <input
+              aria-label="New password"
+              type="password"
+              placeholder="New password (8+ characters)"
+              autoComplete="new-password"
+              minLength={8}
+              required
+              value={resetValue}
+              onChange={(e) => setResetValue(e.target.value)}
+              className="input"
+            />
+            <button type="submit" className="btn-primary w-full">
+              🔐 Set new password
+            </button>
+          </form>
+        </CollapsibleSection>
       </section>
 
       <div className="mt-6 lg:max-w-xl">
         <ChangePasswordCard onNewToken={onNewToken} />
       </div>
 
-      <section className="card mt-6 border-grape-100">
-        <h2 className="text-2xl text-grape-900">👨‍👩‍👧‍👦 Everyone ({users.length})</h2>
-        <ul className="mt-4 space-y-3">
+      <CollapsibleSection id="admin-everyone" title={`👨‍👩‍👧‍👦 Everyone (${users.length})`} className="card mt-6 border-grape-100">
+        <ul className="space-y-3">
           {users.map((u) => (
             <li key={u.id} className="rounded-3xl border-2 border-grape-50 bg-grape-50/50 p-4">
               {editingId === u.id ? (
@@ -248,11 +250,10 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
             </li>
           ))}
         </ul>
-      </section>
+      </CollapsibleSection>
 
-      <section className="card mt-6 border-bubble-200">
-        <h2 className="text-2xl text-grape-900">🏠 Families ({families.length})</h2>
-        <ul className="mt-4 space-y-2" aria-label="Families">
+      <CollapsibleSection id="admin-families" title={`🏠 Families (${families.length})`} className="card mt-6 border-bubble-200">
+        <ul className="space-y-2" aria-label="Families">
           {families.map((family) => (
             <li key={family.id} className="flex items-center justify-between gap-3 rounded-2xl bg-bubble-50 px-4 py-3">
               <span className="min-w-0 truncate font-semibold text-grape-900">{family.name}</span>
@@ -262,7 +263,7 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
             </li>
           ))}
         </ul>
-      </section>
+      </CollapsibleSection>
 
       {deleting && (
         <Modal title={`Remove ${userName(deleting)}?`} subtitle="Careful!" onClose={cancelDelete}>

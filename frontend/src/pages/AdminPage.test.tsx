@@ -35,7 +35,7 @@ describe('AdminPage', () => {
 
   it('lists everyone with their family, without exposing passwords', async () => {
     await renderPage()
-    expect(screen.getByRole('heading', { name: /Everyone \(3\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Everyone \(3\)/ })).toBeInTheDocument()
     expect(within(row('leo@example.com')).getByText('🌟 Kid')).toBeInTheDocument()
     expect(within(row('leo@example.com')).getByText('🏠 The Riveras')).toBeInTheDocument()
     expect(within(row('mia@example.com')).getByText('@mia')).toBeInTheDocument()
@@ -44,9 +44,21 @@ describe('AdminPage', () => {
     expect(within(row('admin@example.com')).getByRole('button', { name: 'Remove Administrator' })).toBeDisabled()
   })
 
+  it('minimizes an admin section and opens it again', async () => {
+    localStorage.clear()
+    await renderPage()
+    const toggle = screen.getByRole('button', { name: /Everyone \(3\)/ })
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('list', { name: 'Families' })).toBeInTheDocument()
+    expect(screen.queryByText('mia@example.com')).not.toBeInTheDocument()
+    await userEvent.click(toggle)
+    expect(screen.getByText('mia@example.com')).toBeInTheDocument()
+  })
+
   it('lists families with their member counts', async () => {
     await renderPage()
-    expect(screen.getByRole('heading', { name: /Families \(2\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Families \(2\)/ })).toBeInTheDocument()
     const families = screen.getByRole('list', { name: 'Families' })
     expect(within(families).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['The Riveras3 members', 'The Smiths1 member'])
   })

@@ -17,7 +17,7 @@ describe('Approvals', () => {
   it('lists each waiting completion and lets a parent approve or reject it', async () => {
     const onDecide = vi.fn()
     render(<Approvals items={items} onDecide={onDecide} />)
-    expect(screen.getByRole('heading', { name: /Waiting for your yes \(2\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Waiting for your OK \(2\)/ })).toBeInTheDocument()
     const [first, second] = screen.getAllByRole('listitem')
     expect(first).toHaveTextContent('Mia says “Tidy room” is done')
     expect(second).toHaveTextContent('leo says “Brush teeth” is done')
@@ -25,7 +25,7 @@ describe('Approvals', () => {
 
     await userEvent.click(within(first).getByRole('button', { name: '✅ Approve' }))
     expect(onDecide).toHaveBeenLastCalledWith(items[0], true)
-    await userEvent.click(within(second).getByRole('button', { name: '✖️ Reject' }))
+    await userEvent.click(within(second).getByRole('button', { name: '✖️ Decline' }))
     expect(onDecide).toHaveBeenLastCalledWith(items[1], false)
   })
 })

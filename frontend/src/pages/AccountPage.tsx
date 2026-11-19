@@ -1,12 +1,14 @@
-import { FormEvent, useState } from 'react'
+import { ChangeEvent, FormEvent, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { updateProfile } from '../api'
+import { removePhoto, updateProfile, uploadPhoto } from '../api'
 import type { ProfileUpdate, User, UserRole } from '../types'
+import Avatar from '../components/Avatar'
 import ChangePasswordCard from '../components/ChangePasswordCard'
 import EmojiPicker from '../components/EmojiPicker'
 import FormField, { ColorField } from '../components/FormField'
 import Navbar from '../components/Navbar'
 import { useToast } from '../components/Toast'
+import { resizePhoto } from '../lib/photo'
 import { DEFAULT_COLOR, avatarFor, homeFor, userName } from '../lib/tasks'
 
 interface AccountPageProps {
@@ -43,6 +45,20 @@ export default function AccountPage({ user, onLogout, onUserChange, onNewToken }
     })
   }
 
+  /** Keeps the signed-in user up to date after a photo change, the same way the profile save does. */
+  const changePhoto = (change: () => Promise<User>, success: string) => attempt(async () => onUserChange(await change()), success)
+
+  const sendPhoto = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      notify("That's not a picture. Pick a JPEG, PNG or WebP photo.", 'error')
+      return
+    }
+    return changePhoto(async () => uploadPhoto(await resizePhoto(file)), 'Photo saved! 📸')
+  }
+
   return (
     <div className="mx-auto max-w-2xl px-4 pb-16">
       <Navbar user={user} onLogout={onLogout} />
@@ -54,19 +70,39 @@ export default function AccountPage({ user, onLogout, onUserChange, onNewToken }
       <h1 className="mb-4 text-3xl text-grape-900">👤 My account</h1>
 
       <section className="card mb-6 flex items-center gap-4 border-grape-100" aria-label="Who I am">
-        <span
-          className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-4xl shadow-chunky"
-          style={{ backgroundColor: user.color ?? undefined }}
-          aria-hidden="true"
-        >
-          {avatarFor(user)}
-        </span>
+        <Avatar user={user} className="h-16 w-16 text-4xl shadow-chunky" />
         <div className="min-w-0">
           <p className="truncate text-2xl font-bold text-grape-900">{userName(user)}</p>
           <p className="mt-1 flex flex-wrap gap-2">
             <span className="chip bg-white text-grape-700">{ROLE_LABEL[user.role]}</span>
             {user.family_name && <span className="chip bg-white text-grape-700">🏠 {user.family_name}</span>}
           </p>
+        </div>
+      </section>
+
+      <section className="card mb-6 border-sunny-200" aria-labelledby="photo-heading">
+        <h2 id="photo-heading" className="text-2xl text-grape-900">
+          📷 My photo
+        </h2>
+        <p className="mt-1 text-grape-700">Add a picture of you. Without one, your emoji is shown.</p>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <label className="btn-sunny btn-sm cursor-pointer focus-within:ring-4 focus-within:ring-grape-200">
+            📷 Take a photo
+            <input type="file" accept="image/*" capture="user" className="sr-only" onChange={sendPhoto} />
+          </label>
+          <label className="btn-ghost btn-sm cursor-pointer focus-within:ring-4 focus-within:ring-grape-200">
+            🖼️ Upload a photo
+            <input type="file" accept="image/*" className="sr-only" onChange={sendPhoto} />
+          </label>
+          {user.avatar_photo && (
+            <button
+              type="button"
+              className="btn-danger btn-sm"
+              onClick={() => changePhoto(removePhoto, `Photo removed. Your emoji ${avatarFor(user)} is back!`)}
+            >
+              🗑️ Remove photo
+            </button>
+          )}
         </div>
       </section>
 

@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { createParent, deleteMember, updateMember } from '../api'
 import type { FamilyView, NewParent, ProfileUpdate, User } from '../types'
-import { avatarFor, userName } from '../lib/tasks'
+import { userName } from '../lib/tasks'
+import Avatar from './Avatar'
 import AddParentForm from './AddParentForm'
+import CollapsibleSection from './CollapsibleSection'
 import MemberForm from './MemberForm'
 import Modal from './Modal'
 
@@ -11,6 +13,8 @@ interface FamilyPanelProps {
   currentUserId: number
   run: (action: () => Promise<unknown>, success?: string) => Promise<boolean>
   onNotify: (text: string, kind?: 'success' | 'error') => void
+  /** Opens the add-a-kid form. The page owns it, so it still opens when this section is minimized. */
+  onAddKid: () => void
 }
 
 /** The link another grown-up or a kid opens to join this family. */
@@ -24,8 +28,8 @@ const emailStatus = (member: User) => {
     : { text: '⏳ Not verified', className: 'bg-sunny-100 text-sunny-500' }
 }
 
-/** Everyone in the family, the shared invite link, and the parent's tools: add a parent, edit or remove a member. */
-export default function FamilyPanel({ family, currentUserId, run, onNotify }: FamilyPanelProps) {
+/** Everyone in the family, the shared invite link, and the parent's tools: add a kid or a parent, edit or remove a member. */
+export default function FamilyPanel({ family, currentUserId, run, onNotify, onAddKid }: FamilyPanelProps) {
   const link = inviteLink(family.invite_code)
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<User | null>(null)
@@ -63,11 +67,8 @@ export default function FamilyPanel({ family, currentUserId, run, onNotify }: Fa
     )
 
   return (
-    <section className="card border-leaf-200" aria-labelledby="family-heading">
-      <h2 id="family-heading" className="text-2xl text-grape-900">
-        🏠 {family.name}
-      </h2>
-      <p className="mt-1 text-grape-700">Invite another grown-up or a kid with this link. Anyone who has it can join.</p>
+    <CollapsibleSection id="parent-family" title={`🏠 ${family.name}`} className="card border-leaf-200">
+      <p className="text-grape-700">Invite another grown-up or a kid with this link. Anyone who has it can join.</p>
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <input readOnly aria-label="Invite link" value={link} className="input min-w-0 py-2 text-sm" />
         <button type="button" className="btn-primary btn-sm" onClick={copy}>
@@ -77,9 +78,14 @@ export default function FamilyPanel({ family, currentUserId, run, onNotify }: Fa
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-lg text-grape-900">Family members ({family.members.length})</h3>
-        <button type="button" className="btn-success btn-sm" onClick={() => setAdding(true)}>
-          ➕ Add a parent
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-success btn-sm" onClick={onAddKid}>
+            ➕ Add a kid
+          </button>
+          <button type="button" className="btn-success btn-sm" onClick={() => setAdding(true)}>
+            ➕ Add a parent
+          </button>
+        </div>
       </div>
       <ul aria-label="Family members" className="mt-2 space-y-2">
         {family.members.map((member) => {
@@ -87,13 +93,7 @@ export default function FamilyPanel({ family, currentUserId, run, onNotify }: Fa
           return (
             <li key={member.id} className="flex flex-col gap-2 rounded-2xl bg-grape-50 px-3 py-3">
               <div className="flex min-w-0 items-center gap-3">
-                <span
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-2xl"
-                  style={{ backgroundColor: member.color ?? undefined }}
-                  aria-hidden="true"
-                >
-                  {avatarFor(member)}
-                </span>
+                <Avatar user={member} />
                 <div className="min-w-0 flex-1">
                   <p className="break-words font-semibold">{userName(member)}</p>
                   {member.email && <p className="break-all text-sm text-grape-700">{member.email}</p>}
@@ -148,6 +148,6 @@ export default function FamilyPanel({ family, currentUserId, run, onNotify }: Fa
           </div>
         </Modal>
       )}
-    </section>
+    </CollapsibleSection>
   )
 }

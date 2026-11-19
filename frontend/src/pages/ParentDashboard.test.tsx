@@ -109,8 +109,12 @@ const renderDashboard = async () => {
   await screen.findByRole('heading', { name: 'Tidy room' })
 }
 
+/** A section's card, found from its title button (the title is the button's name). */
+const sectionOf = (title: RegExp) => screen.getByRole('button', { name: title }).closest('section')!
+
 describe('ParentDashboard', () => {
   beforeEach(() => {
+    localStorage.clear()
     vi.mocked(fetchParentTasks).mockResolvedValue([task(), recurringTask(), rotatingTask({ assignments: [assignment(leo.id, { rotation_order: 0 }), assignment(4, { rotation_order: 1, is_active: false })] })])
     vi.mocked(fetchStats).mockResolvedValue(stats)
     vi.mocked(fetchChildren).mockResolvedValue([mia, leo])
@@ -172,14 +176,62 @@ describe('ParentDashboard', () => {
     expect(await screen.findByText(/No tasks here yet/)).toBeInTheDocument()
   })
 
-  it('filters tasks by kid', async () => {
+  it('filters missions by kid', async () => {
     await renderDashboard()
     await userEvent.click(screen.getByRole('button', { name: '🦁 leo' }))
     expect(screen.getByRole('button', { name: '🦁 leo' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('heading', { name: 'Tidy room' })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Trash' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '🌈 Everyone' }))
+    await userEvent.click(screen.getByRole('button', { name: '🌈 All kids' }))
     expect(screen.getByRole('heading', { name: 'Tidy room' })).toBeInTheDocument()
+  })
+
+  it('filters missions by status, kind and kid together, and says when nothing matches', async () => {
+    vi.mocked(fetchParentTasks).mockResolvedValue([
+      task({ assignments: [assignment(mia.id, { awaiting_approval: true })] }),
+      recurringTask({ assignments: [assignment(mia.id), assignment(leo.id)] }),
+      rotatingTask({ assignments: [assignment(leo.id, { rotation_order: 0 }), assignment(mia.id, { rotation_order: 1, is_active: false })] }),
+    ])
+    await renderDashboard()
+    const status = within(screen.getByRole('group', { name: 'Status' }))
+    const kind = within(screen.getByRole('group', { name: 'Kind' }))
+    const kid = within(screen.getByRole('group', { name: 'Kid' }))
+
+    await userEvent.click(status.getByRole('button', { name: '⏳ Waiting for your OK' }))
+    expect(status.getByRole('button', { name: '⏳ Waiting for your OK' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('heading', { name: 'Tidy room' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Brush teeth' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Trash' })).not.toBeInTheDocument()
+
+    await userEvent.click(status.getByRole('button', { name: 'All' }))
+    await userEvent.click(kind.getByRole('button', { name: '🔁 Repeating' }))
+    expect(screen.getByRole('heading', { name: 'Brush teeth' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Tidy room' })).not.toBeInTheDocument()
+
+    await userEvent.click(kind.getByRole('button', { name: 'All kinds' }))
+    await userEvent.click(kid.getByRole('button', { name: '🦁 leo' }))
+    await userEvent.click(status.getByRole('button', { name: '📌 To do' }))
+    expect(screen.getByRole('heading', { name: 'Trash' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Brush teeth' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Tidy room' })).not.toBeInTheDocument()
+
+    await userEvent.click(status.getByRole('button', { name: '😕 Missed' }))
+    expect(screen.queryByRole('heading', { name: 'Trash' })).not.toBeInTheDocument()
+    expect(screen.getByText(/No tasks here yet/)).toBeInTheDocument()
+  })
+
+  it('shows each kid’s own ticket in a mission, so a status filter shows only the kid who is waiting', async () => {
+    vi.mocked(fetchParentTasks).mockResolvedValue([
+      task({ assignments: [assignment(mia.id, { awaiting_approval: true }), assignment(leo.id)] }),
+    ])
+    await renderDashboard()
+    const card = sectionOf(/🎯 Missions/).querySelector('article')!
+    const tickets = within(within(card).getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')
+    expect(tickets.map((li) => li.textContent)).toEqual(['Mia⏳ Waiting for your OK✅ Approve✖️ Decline', 'leo📌 To do'])
+
+    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: '⏳ Waiting for your OK' }))
+    expect(within(sectionOf(/🎯 Missions/)).getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.queryByText('leo📌 To do')).not.toBeInTheDocument()
   })
 
   it('creates a task and closes the form', async () => {
@@ -254,7 +306,8 @@ describe('ParentDashboard', () => {
 
   it('shows the family, its invite link and members', async () => {
     await renderDashboard()
-    expect(screen.getByRole('heading', { name: '🏠 The Riveras' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /🏠 The Riveras/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '🌟 Kids' })).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveValue(`${window.location.origin}/join?code=ABC123`)
     const members = within(screen.getByRole('list', { name: 'Family members' })).getAllByRole('listitem')
     expect(members).toHaveLength(3)
@@ -301,6 +354,14 @@ describe('ParentDashboard', () => {
     expect(fetchChildren).toHaveBeenCalledTimes(2)
   })
 
+  it('closes the add-a-kid form with its close button, without adding anyone', async () => {
+    await renderDashboard()
+    await userEvent.click(screen.getByRole('button', { name: '➕ Add a kid' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Add a kid' })).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(createChild).not.toHaveBeenCalled()
+  })
+
   it('adds a kid without an email, and says a parent gets the welcome when the parent has no name', async () => {
     render(<ParentDashboard user={{ ...parent, full_name: null }} onLogout={vi.fn()} />)
     await screen.findByRole('heading', { name: 'Tidy room' })
@@ -341,10 +402,10 @@ describe('ParentDashboard', () => {
       }),
     ])
     await renderDashboard()
-    const approvals = screen.getByRole('region', { name: /Waiting for your yes \(3\)/ })
+    const approvals = sectionOf(/Waiting for your OK \(3\)/)
     const items = within(approvals).getAllByRole('listitem')
     expect(items.map((li) => li.textContent)).toEqual([
-      'Mia says “Tidy room” is done✅ Approve✖️ Reject',
+      'Mia says “Tidy room” is done✅ Approve✖️ Decline',
       expect.stringMatching(/^Mia says “Brush teeth” is done/),
       expect.stringMatching(/^A kid says “Brush teeth” is done/),
     ])
@@ -355,7 +416,7 @@ describe('ParentDashboard', () => {
 
     await userEvent.click(within(items[1]).getByRole('button', { name: '✅ Approve' }))
     expect(approveOccurrence).toHaveBeenCalledWith(21)
-    await userEvent.click(within(items[2]).getByRole('button', { name: '✖️ Reject' }))
+    await userEvent.click(within(items[2]).getByRole('button', { name: '✖️ Decline' }))
     expect(rejectOccurrence).toHaveBeenCalledWith(20)
     expect(await screen.findByText(/Sent back to try again/)).toBeInTheDocument()
   })
@@ -363,15 +424,15 @@ describe('ParentDashboard', () => {
   it('rejects a one-time completion from the approvals list', async () => {
     vi.mocked(fetchParentTasks).mockResolvedValue([task({ assignments: [assignment(leo.id, { awaiting_approval: true })] })])
     await renderDashboard()
-    await userEvent.click(within(screen.getByRole('region', { name: /Waiting for your yes/ })).getByRole('button', { name: '✖️ Reject' }))
+    await userEvent.click(within(sectionOf(/Waiting for your OK \(/)).getByRole('button', { name: '✖️ Decline' }))
     expect(rejectTask).toHaveBeenCalledWith(1, leo.id)
   })
 
   it('hides the approvals section when nothing is waiting', async () => {
     await renderDashboard()
-    expect(screen.queryByRole('region', { name: /Waiting for your yes/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Waiting for your OK \(/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
   })
 
   it('lists mission ideas from kids, then approves one and declines another', async () => {
@@ -382,7 +443,7 @@ describe('ParentDashboard', () => {
     vi.mocked(fetchSuggestions).mockResolvedValue(ideas)
     vi.mocked(approveSuggestion).mockResolvedValue(task({ id: 9, title: 'Wash the car' }))
     await renderDashboard()
-    const inbox = screen.getByRole('region', { name: /Ideas from your kids \(2\)/ })
+    const inbox = sectionOf(/Ideas from your kids \(2\)/)
     const items = within(inbox).getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('Mia suggests “Wash the car”Inside too')
     expect(items[1]).toHaveTextContent('leo suggests “Make pancakes”')
@@ -392,13 +453,13 @@ describe('ParentDashboard', () => {
     expect(approveSuggestion).toHaveBeenCalledWith(6)
     expect(await screen.findByRole('status')).toHaveTextContent('Mission added! 💡')
     expect(fetchParentTasks).toHaveBeenCalledTimes(2)
-    expect(await screen.findByRole('region', { name: /Ideas from your kids \(1\)/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Ideas from your kids \(1\)/ })).toBeInTheDocument()
 
     vi.mocked(fetchSuggestions).mockResolvedValue([])
-    await userEvent.click(within(screen.getByRole('region', { name: /Ideas from your kids/ })).getByRole('button', { name: '✖️ Decline' }))
+    await userEvent.click(within(sectionOf(/Ideas from your kids/)).getByRole('button', { name: '✖️ Decline' }))
     expect(declineSuggestion).toHaveBeenCalledWith(7)
     expect(await screen.findByText(/Idea declined/)).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
   })
 
   it('shows why a mission idea could not be approved', async () => {
@@ -451,7 +512,7 @@ describe('ParentDashboard', () => {
     vi.mocked(fetchRewardSuggestions).mockResolvedValue(ideas)
     vi.mocked(approveRewardSuggestion).mockResolvedValue(reward({ id: 5, name: 'Ice cream', cost: 2 }))
     await renderDashboard()
-    const inbox = screen.getByRole('region', { name: /Reward ideas from your kids \(2\)/ })
+    const inbox = sectionOf(/Reward ideas from your kids \(2\)/)
     const items = within(inbox).getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('Ice creamMia suggests it · ⭐ 2 stars')
     expect(items[1]).toHaveTextContent('Movie nightleo suggests it · ⭐ 3 stars')
@@ -462,18 +523,109 @@ describe('ParentDashboard', () => {
     expect(approveRewardSuggestion).toHaveBeenCalledWith(11, 2)
     expect(await screen.findByRole('status')).toHaveTextContent('Added to the shop! 🎁')
     expect(fetchRewards).toHaveBeenCalledTimes(2)
-    expect(await screen.findByRole('region', { name: /Reward ideas from your kids \(1\)/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Reward ideas from your kids \(1\)/ })).toBeInTheDocument()
 
     vi.mocked(fetchRewardSuggestions).mockResolvedValue([])
-    await userEvent.click(within(screen.getByRole('region', { name: /Reward ideas from your kids/ })).getByRole('button', { name: '✖️ Decline' }))
+    await userEvent.click(within(sectionOf(/Reward ideas from your kids/)).getByRole('button', { name: '✖️ Decline' }))
     expect(declineRewardSuggestion).toHaveBeenCalledWith(12)
     expect(await screen.findByText(/Reward idea declined/)).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
+  })
+
+  it('turns each counter into a filter for its status, counting kids’ tickets, and scrolls to the missions', async () => {
+    vi.mocked(fetchParentTasks).mockResolvedValue([
+      task({ assignments: [assignment(mia.id, { awaiting_approval: true })] }),
+      recurringTask({ assignments: [assignment(mia.id), assignment(leo.id)] }),
+    ])
+    await renderDashboard()
+    expect(screen.getByRole('button', { name: /^3\s*All tasks$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^2\s*To do$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^1\s*Waiting for OK$/ })).toBeInTheDocument()
+
+    const counters: [RegExp, string][] = [
+      [/^\d+\s*All tasks$/, 'All'],
+      [/^\d+\s*Done$/, '✅ Done'],
+      [/^\d+\s*Working$/, '🚀 Working on it'],
+      [/^\d+\s*To do$/, '📌 To do'],
+      [/^\d+\s*Waiting for OK$/, '⏳ Waiting for your OK'],
+      [/^\d+\s*Missed$/, '😕 Missed'],
+    ]
+    const status = within(screen.getByRole('group', { name: 'Status' }))
+    for (const [counter, filter] of counters) {
+      vi.mocked(Element.prototype.scrollIntoView).mockClear()
+      await userEvent.click(screen.getByRole('button', { name: counter }))
+      expect(status.getByRole('button', { name: filter })).toHaveAttribute('aria-pressed', 'true')
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    }
+  })
+
+  it('approves one kid’s ticket for a mission, and the other kid stays waiting', async () => {
+    vi.mocked(fetchParentTasks)
+      .mockResolvedValueOnce([task({ assignments: [assignment(mia.id, { awaiting_approval: true }), assignment(leo.id, { awaiting_approval: true })] })])
+      .mockResolvedValue([task({ assignments: [assignment(mia.id, { completed: true }), assignment(leo.id, { awaiting_approval: true })] })])
+    await renderDashboard()
+    const tickets = () => within(within(sectionOf(/🎯 Missions/)).getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')
+    const [miaTicket] = tickets()
+    expect(miaTicket).toHaveTextContent('Mia⏳ Waiting for your OK✅ Approve✖️ Decline')
+    expect(tickets()[1]).toHaveTextContent('leo⏳ Waiting for your OK✅ Approve✖️ Decline')
+
+    await userEvent.click(within(miaTicket).getByRole('button', { name: '✅ Approve' }))
+    expect(approveTask).toHaveBeenCalledTimes(1)
+    expect(approveTask).toHaveBeenCalledWith(1, mia.id)
+    expect(await screen.findByRole('status')).toHaveTextContent('Stars awarded! ⭐')
+    expect(tickets()[0]).toHaveTextContent('Mia✅ Done')
+    expect(tickets()[1]).toHaveTextContent('leo⏳ Waiting for your OK✅ Approve✖️ Decline')
+  })
+
+  it('declines one kid’s request, and decides a repeat through its occurrence', async () => {
+    vi.mocked(fetchParentTasks).mockResolvedValue([
+      task({ assignments: [assignment(mia.id, { awaiting_approval: true }), assignment(leo.id, { awaiting_approval: true })] }),
+      recurringTask({
+        assignments: [assignment(mia.id), assignment(leo.id)],
+        occurrences: [occurrence(21, '2026-01-03T00:00:00Z', { awaiting_approval: true, completed_by: leo.id })],
+      }),
+    ])
+    await renderDashboard()
+    const missionCard = screen.getByRole('heading', { name: 'Tidy room' }).closest('article')!
+    const leoTicket = within(within(missionCard).getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')[1]
+    await userEvent.click(within(leoTicket).getByRole('button', { name: '✖️ Decline' }))
+    expect(rejectTask).toHaveBeenCalledWith(1, leo.id)
+    expect(rejectTask).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/Sent back to try again/)).toBeInTheDocument()
+
+    const repeatCard = screen.getByRole('heading', { name: 'Brush teeth' }).closest('article')!
+    const repeatTickets = within(within(repeatCard).getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')
+    expect(repeatTickets[1]).toHaveTextContent('leo⏳ Waiting for your OK✅ Approve✖️ Decline')
+    await userEvent.click(within(repeatTickets[1]).getByRole('button', { name: '✅ Approve' }))
+    expect(approveOccurrence).toHaveBeenCalledWith(21)
+  })
+
+  it('minimizes a section, keeps the top card visible, and remembers the choice', async () => {
+    await renderDashboard()
+    const toggle = screen.getByRole('button', { name: /🏠 The Riveras/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('textbox', { name: 'Invite link' })).not.toBeInTheDocument()
+    expect(localStorage.getItem('section-open:parent-family')).toBe('false')
+    expect(screen.getByText('Hello, Mom! 🌈')).toBeInTheDocument()
+    expect(screen.getByText('All tasks')).toBeInTheDocument()
+    await userEvent.click(toggle)
+    expect(screen.getByRole('textbox', { name: 'Invite link' })).toBeInTheDocument()
+  })
+
+  it('opens the add-a-kid form from a mission even when the family section is minimized', async () => {
+    vi.mocked(fetchChildren).mockResolvedValue([])
+    localStorage.setItem('section-open:parent-family', 'false')
+    await renderDashboard()
+    await userEvent.click(screen.getByRole('button', { name: '➕ New task' }))
+    await userEvent.click(within(screen.getByRole('form', { name: 'New task' })).getByRole('button', { name: '➕ Add a kid' }))
+    expect(screen.getByRole('dialog', { name: 'Add a kid' })).toBeInTheDocument()
   })
 
   it('shows the week chart for the family', async () => {
     await renderDashboard()
-    expect(await screen.findByRole('heading', { name: '📅 Week at a glance' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /📅 Week at a glance/ })).toBeInTheDocument()
     expect(fetchWeek).toHaveBeenCalled()
   })
   it('shows each kid’s gold coins, and reloads them after a coin change is added', async () => {

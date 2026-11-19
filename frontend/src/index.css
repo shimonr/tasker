@@ -103,6 +103,21 @@
   }
 }
 
+/* Balloons bob in the badge pop-up. Reduced motion gets a still card instead (see BadgeCelebration). */
+.balloon {
+  animation: balloon-bob 2.4s ease-in-out infinite;
+}
+
+@keyframes balloon-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(4deg);
+  }
+}
+
 /*
  * Printing the week view prints only the week sheet (#week-chart). Everything else is removed from the layout with
  * display: none, not visibility: hidden, so the hidden sections take no paper and no blank pages are printed.

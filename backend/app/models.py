@@ -74,6 +74,8 @@ class User(Base):
     # Kids' allowance: the coins a kid should reach each period (null: no target yet).
     allowance_target = Column(Integer, nullable=True)
     allowance_period = Column(String(5), nullable=False, default="week")
+    # A profile photo as a data URL (a small, resized JPEG, PNG or WebP). Null: the emoji avatar is used.
+    avatar_photo = Column(Text, nullable=True)
 
     @property
     def family_name(self):

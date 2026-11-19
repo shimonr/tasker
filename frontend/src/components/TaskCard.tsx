@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Recurrence, Task, TaskStatus, User } from '../types'
-import { PRIORITY, RECURRENCE, STATUS, STATUSES, TASK_TYPE, currentOccurrence, dueHint, formatDate, nameFor } from '../lib/tasks'
+import { PRIORITY, RECURRENCE, STATUS, STATUSES, TASK_TYPE, TICKET_STATUS, currentOccurrence, dueHint, formatDate, nameFor, type PendingApproval, type Ticket } from '../lib/tasks'
 
 interface ParentProps {
   viewer: 'parent'
@@ -11,6 +11,9 @@ interface ParentProps {
   onDelete: (task: Task) => void
   onEdit: (task: Task) => void
   onAdvance: (taskId: number) => void
+  /** This mission's tickets for the kids the parent is looking at: one per kid, each with that kid's own status. */
+  tickets: Ticket[]
+  onDecide: (item: PendingApproval, approve: boolean) => void
 }
 
 interface ChildProps {
@@ -71,7 +74,7 @@ export default function TaskCard(props: TaskCardProps) {
           </span>
           <h3 className="mt-2 break-words text-xl text-grape-900 sm:text-2xl">{task.title}</h3>
         </div>
-        <StatusPill status={status} />
+        {props.viewer === 'child' && <StatusPill status={status} />}
       </div>
 
       {task.description && <p className="whitespace-pre-line break-words text-grape-700">{task.description}</p>}
@@ -112,6 +115,33 @@ export default function TaskCard(props: TaskCardProps) {
               ? `🔄 ${nameFor(active.child_id, props.kids)}'s turn`
               : '🏁 Everyone had a turn'}
         </p>
+      )}
+
+      {props.viewer === 'parent' && props.tickets.length > 0 && (
+        <ul aria-label="Each kid's progress" className="grid gap-2">
+          {props.tickets.map((ticket) => {
+            const meta = TICKET_STATUS[ticket.status]
+            const approval = ticket.approval
+            return (
+              <li key={ticket.key} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-grape-50/60 px-4 py-2">
+                <span className="min-w-0 break-words font-bold text-grape-900">{ticket.who}</span>
+                <span className={`chip shrink-0 ring-2 ${meta.className}`}>
+                  <span aria-hidden="true">{meta.emoji}</span> {meta.label}
+                </span>
+                {approval && (
+                  <span className="flex w-full gap-2 sm:w-auto">
+                    <button type="button" className="btn-success btn-sm flex-1 sm:flex-none" onClick={() => props.onDecide(approval, true)}>
+                      ✅ Approve
+                    </button>
+                    <button type="button" className="btn-ghost btn-sm flex-1 sm:flex-none" onClick={() => props.onDecide(approval, false)}>
+                      ✖️ Decline
+                    </button>
+                  </span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
       )}
 
       {recurring && current && (

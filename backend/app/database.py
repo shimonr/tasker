@@ -45,6 +45,7 @@ ADDED_COLUMNS = [
     ("tasks", "stars", "INTEGER NOT NULL DEFAULT 1"),
     ("users", "allowance_target", "INTEGER"),
     ("users", "allowance_period", "VARCHAR(5) NOT NULL DEFAULT 'week'"),
+    ("users", "avatar_photo", "TEXT"),
 ]
 
 

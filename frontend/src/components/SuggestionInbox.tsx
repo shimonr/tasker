@@ -1,4 +1,5 @@
 import type { Suggestion } from '../types'
+import CollapsibleSection from './CollapsibleSection'
 
 interface SuggestionInboxProps {
   suggestions: Suggestion[]
@@ -9,11 +10,8 @@ interface SuggestionInboxProps {
 export default function SuggestionInbox({ suggestions, onDecide }: SuggestionInboxProps) {
   if (suggestions.length === 0) return null
   return (
-    <section className="card mb-6 border-bubble-200 bg-bubble-50" aria-labelledby="suggestions-heading">
-      <h2 id="suggestions-heading" className="text-2xl text-grape-900">
-        💡 Ideas from your kids ({suggestions.length})
-      </h2>
-      <ul className="mt-4 space-y-3">
+    <CollapsibleSection id="parent-ideas" title={`💡 Ideas from your kids (${suggestions.length})`} className="card mb-6 border-bubble-200 bg-bubble-50">
+      <ul className="space-y-3">
         {suggestions.map((suggestion) => (
           <li key={suggestion.id} className="flex flex-col gap-3 rounded-2xl bg-white px-4 py-3 sm:flex-row sm:items-center">
             <div className="min-w-0 sm:flex-1">
@@ -33,6 +31,6 @@ export default function SuggestionInbox({ suggestions, onDecide }: SuggestionInb
           </li>
         ))}
       </ul>
-    </section>
+    </CollapsibleSection>
   )
 }

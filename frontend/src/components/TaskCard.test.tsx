@@ -3,11 +3,13 @@ import userEvent from '@testing-library/user-event'
 import TaskCard from './TaskCard'
 import type { Task } from '../types'
 import { assignment, leo, mia, occurrence, recurringTask, rotatingTask, task } from '../test/fixtures'
-import { fromDateInput, shiftDate, todayInput } from '../lib/tasks'
+import { fromDateInput, shiftDate, ticketsFor, todayInput, type Ticket } from '../lib/tasks'
 
 const parentProps = () => ({
   viewer: 'parent' as const,
   kids: [mia, leo],
+  tickets: [] as Ticket[],
+  onDecide: vi.fn(),
   onStatusChange: vi.fn(),
   onOccurrenceStatusChange: vi.fn(),
   onShowLog: vi.fn(),
@@ -104,10 +106,59 @@ describe('TaskCard for parents', () => {
   })
 
   it('shows the start date of a recurring task that has not started yet', () => {
-    render(<TaskCard task={recurringTask({ occurrences: [], start_date: '2030-02-01T00:00:00Z' })} {...parentProps()} />)
+    const notStarted = recurringTask({ occurrences: [], start_date: '2030-02-01T00:00:00Z' })
+    render(<TaskCard task={notStarted} {...parentProps()} tickets={ticketsFor(notStarted, [mia, leo])} />)
     expect(screen.getByText(/Starts .*2030/)).toBeInTheDocument()
     expect(screen.getByText('To do')).toBeInTheDocument()
     expect(screen.queryByText('Today')).not.toBeInTheDocument()
+  })
+})
+
+describe('TaskCard tickets for parents', () => {
+  it('shows one ticket per kid with that kid’s own status, and no buttons unless a kid is waiting', () => {
+    const shared = task({ status: 'in_progress', assignments: [assignment(mia.id, { completed: true }), assignment(leo.id)] })
+    render(<TaskCard task={shared} {...parentProps()} tickets={ticketsFor(shared, [mia, leo])} />)
+    const tickets = within(screen.getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')
+    expect(tickets[0]).toHaveTextContent('Mia✅ Done')
+    expect(tickets[1]).toHaveTextContent('leo🚀 Working on it')
+    expect(screen.queryByRole('button', { name: '✅ Approve' })).not.toBeInTheDocument()
+  })
+
+  it('gives each waiting kid their own Approve and Decline, and passes the kid on', async () => {
+    const both = task({ assignments: [assignment(mia.id, { awaiting_approval: true }), assignment(leo.id, { awaiting_approval: true })] })
+    const props = parentProps()
+    render(<TaskCard task={both} {...props} tickets={ticketsFor(both, [mia, leo])} />)
+    const [first, second] = within(screen.getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')
+    expect(first).toHaveTextContent('Mia⏳ Waiting for your OK✅ Approve✖️ Decline')
+    expect(second).toHaveTextContent('leo⏳ Waiting for your OK✅ Approve✖️ Decline')
+
+    await userEvent.click(within(second).getByRole('button', { name: '✅ Approve' }))
+    expect(props.onDecide).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'task', taskId: 1, childId: leo.id }), true)
+    await userEvent.click(within(first).getByRole('button', { name: '✖️ Decline' }))
+    expect(props.onDecide).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'task', taskId: 1, childId: mia.id }), false)
+  })
+
+  it('lets a parent decide on a repeat through its occurrence', async () => {
+    const repeat = recurringTask({
+      assignments: [assignment(mia.id), assignment(leo.id)],
+      occurrences: [occurrence(21, '2026-01-03T00:00:00Z', { awaiting_approval: true, completed_by: mia.id })],
+    })
+    const props = parentProps()
+    render(<TaskCard task={repeat} {...props} tickets={ticketsFor(repeat, [mia, leo])} />)
+    const [miaTicket, leoTicket] = within(screen.getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')
+    expect(leoTicket).toHaveTextContent('leo📌 To do')
+    await userEvent.click(within(miaTicket).getByRole('button', { name: '✅ Approve' }))
+    expect(props.onDecide).toHaveBeenCalledWith(expect.objectContaining({ kind: 'occurrence', occurrenceId: 21 }), true)
+    await userEvent.click(within(miaTicket).getByRole('button', { name: '✖️ Decline' }))
+    expect(props.onDecide).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'occurrence', occurrenceId: 21 }), false)
+  })
+
+  it('shows the tickets it is given, so a filter can hide the rest', () => {
+    const both = task({ assignments: [assignment(mia.id, { awaiting_approval: true }), assignment(leo.id)] })
+    const onlyLeo: Ticket[] = ticketsFor(both, [mia, leo]).filter((ticket) => ticket.childId === leo.id)
+    render(<TaskCard task={both} {...parentProps()} tickets={onlyLeo} />)
+    expect(within(screen.getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '✅ Approve' })).not.toBeInTheDocument()
   })
 })
 

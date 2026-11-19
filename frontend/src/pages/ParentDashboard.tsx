@@ -27,10 +27,11 @@ import {
   updateTask,
   updateTaskStatus,
 } from '../api'
-import type { Allowance, FamilyView, NewChild, ParentStats, Redemption, Reward, RewardSuggestion, StatusLog, Suggestion, Task, TaskInput, TaskStatus, User } from '../types'
+import type { Allowance, FamilyView, NewChild, ParentStats, Redemption, Reward, RewardSuggestion, StatusLog, Suggestion, Task, TaskInput, TaskStatus, TaskType, User } from '../types'
 import AddKidForm from '../components/AddKidForm'
 import AllowanceCard from '../components/AllowanceCard'
 import Approvals from '../components/Approvals'
+import CollapsibleSection from '../components/CollapsibleSection'
 import FamilyPanel from '../components/FamilyPanel'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
@@ -44,21 +45,62 @@ import TaskForm from '../components/TaskForm'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
 import WeekChart from '../components/WeekChart'
-import { avatarFor, nameFor, pendingApprovals, userName, type PendingApproval } from '../lib/tasks'
+import { avatarFor, nameFor, pendingApprovals, ticketsFor, TICKET_STATUS, TICKET_STATUSES, userName, type PendingApproval, type Ticket, type TicketStatus } from '../lib/tasks'
 
 interface ParentDashboardProps {
   user: User
   onLogout: () => void
 }
 
-const TILES: { key: keyof Omit<ParentStats, 'children'>; label: string; emoji: string; className: string }[] = [
-  { key: 'total_tasks', label: 'All tasks', emoji: '📋', className: 'bg-grape-500 border-grape-700 text-white' },
-  { key: 'completed_tasks', label: 'Done', emoji: '🎉', className: 'bg-leaf-400 border-leaf-600 text-white' },
-  { key: 'in_progress_tasks', label: 'Working', emoji: '🚀', className: 'bg-ocean-400 border-ocean-600 text-white' },
-  { key: 'pending_tasks', label: 'To do', emoji: '⏳', className: 'bg-sunny-300 border-sunny-500 text-grape-900' },
-  { key: 'failed_tasks', label: 'Missed', emoji: '😕', className: 'bg-bubble-400 border-bubble-600 text-white' },
+type StatusFilter = TicketStatus | 'all'
+
+/** The counters on the top card. Tapping one sets the missions status filter to its status. */
+const TILES: { status: StatusFilter; label: string; emoji: string; className: string }[] = [
+  { status: 'all', label: 'All tasks', emoji: '📋', className: 'bg-grape-500 border-grape-700 text-white' },
+  { status: 'completed', label: 'Done', emoji: '✅', className: 'bg-leaf-400 border-leaf-600 text-white' },
+  { status: 'in_progress', label: 'Working', emoji: '🚀', className: 'bg-ocean-400 border-ocean-600 text-white' },
+  { status: 'pending', label: 'To do', emoji: '📌', className: 'bg-sunny-300 border-sunny-500 text-grape-900' },
+  { status: 'waiting', label: 'Waiting for OK', emoji: '⏳', className: 'bg-tangy-400 border-tangy-600 text-white' },
+  { status: 'failed', label: 'Missed', emoji: '😕', className: 'bg-bubble-400 border-bubble-600 text-white' },
+]
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  ...TICKET_STATUSES.map((status) => ({ value: status, label: `${TICKET_STATUS[status].emoji} ${TICKET_STATUS[status].label}` })),
+]
+const KIND_FILTERS: { value: TaskType | 'all'; label: string }[] = [
+  { value: 'all', label: 'All kinds' },
+  { value: 'adhoc', label: '🎯 One-time' },
+  { value: 'recurring', label: '🔁 Repeating' },
+  { value: 'rotating', label: '🔄 Taking turns' },
 ]
 const MEDALS = ['🥇', '🥈', '🥉']
+
+interface FilterRowProps<T extends string | number> {
+  label: string
+  options: { value: T; label: string }[]
+  value: T
+  onChange: (value: T) => void
+}
+
+/** A row of filter chips that wraps on a phone. The chosen one is pressed. */
+function FilterRow<T extends string | number>({ label, options, value, onChange }: FilterRowProps<T>) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
+      <span className="w-full text-sm font-bold text-grape-700 sm:w-16">{label}</span>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={`${value === option.value ? 'btn-primary' : 'btn-ghost'} btn-sm`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 export default function ParentDashboard({ user, onLogout }: ParentDashboardProps) {
   const [tasks, setTasks] = useState<Task[]>([])
@@ -71,14 +113,16 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
   const [rewardIdeas, setRewardIdeas] = useState<RewardSuggestion[]>([])
   const [allowances, setAllowances] = useState<Record<number, Allowance>>({})
   const [version, setVersion] = useState(0)
-  const [filter, setFilter] = useState<number | 'all'>('all')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [kindFilter, setKindFilter] = useState<TaskType | 'all'>('all')
+  const [kidFilter, setKidFilter] = useState<number | 'all'>('all')
   const [addingKid, setAddingKid] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Task | null>(null)
   const [log, setLog] = useState<{ task: Task; entries: StatusLog[] } | null>(null)
   const [deleting, setDeleting] = useState<Task | null>(null)
   const formRef = useRef<HTMLDivElement>(null)
-  const kidsRef = useRef<HTMLDivElement>(null)
+  const missionsRef = useRef<HTMLDivElement>(null)
   const { toast, attempt, notify } = useToast()
   const cancelDelete = () => setDeleting(null)
 
@@ -154,7 +198,22 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
     )
 
   const changedBy = (userId: number) => (userId === user.id ? userName(user) : nameFor(userId, kids))
-  const visible = filter === 'all' ? tasks : tasks.filter((task) => task.assignments.some((a) => a.child_id === filter))
+
+  // Tickets are per kid, so the counters and the list both count kids' statuses, not missions.
+  const allTickets = tasks.flatMap((task) => ticketsFor(task, kids))
+  const countFor = (status: StatusFilter) => (status === 'all' ? (stats?.total_tasks ?? 0) : allTickets.filter((t) => t.status === status).length)
+
+  const matchesKind = (task: Task) => kindFilter === 'all' || task.task_type === kindFilter
+  const matchesTicket = (ticket: Ticket) =>
+    (statusFilter === 'all' || ticket.status === statusFilter) && (kidFilter === 'all' || ticket.childId === kidFilter)
+  const shownTickets = (task: Task) => ticketsFor(task, kids).filter(matchesTicket)
+  const filtering = statusFilter !== 'all' || kidFilter !== 'all'
+  const visible = tasks.filter((task) => matchesKind(task) && (!filtering || shownTickets(task).length > 0))
+
+  const showStatus = (status: StatusFilter) => {
+    setStatusFilter(status)
+    missionsRef.current!.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-16">
@@ -165,22 +224,26 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
         <div className="card border-grape-100">
           <h1 className="text-3xl text-grape-900">Hello, {userName(user).split(' ')[0]}! 🌈</h1>
           <p className="mt-1 text-grape-700">Here's how the family adventure is going.</p>
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {TILES.map((tile) => (
-              <div key={tile.key} className={`rounded-3xl border-b-4 px-3 py-3 text-center first:col-span-2 sm:first:col-span-1 ${tile.className}`}>
+              <button
+                key={tile.status}
+                type="button"
+                onClick={() => showStatus(tile.status)}
+                className={`rounded-3xl border-b-4 px-3 py-3 text-center first:col-span-2 sm:first:col-span-1 ${tile.className}`}
+              >
                 <div className="text-2xl" aria-hidden="true">
                   {tile.emoji}
                 </div>
-                <div className="text-2xl font-bold">{stats ? stats[tile.key] : 0}</div>
+                <div className="text-2xl font-bold">{countFor(tile.status)}</div>
                 <div className="text-xs font-semibold uppercase tracking-wide">{tile.label}</div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
-        <div className="card border-sunny-200">
-          <h2 className="text-2xl text-grape-900">⭐ Star champions</h2>
+        <CollapsibleSection id="parent-stats" title="⭐ Star champions" className="card border-sunny-200">
           {stats && stats.children.length > 0 ? (
-            <ol aria-label="Star champions" className="mt-3 space-y-2">
+            <ol aria-label="Star champions" className="space-y-2">
               {stats.children.map((entry, index) => (
                 <li key={entry.child_id} className="flex items-center gap-3 rounded-2xl bg-sunny-50 px-3 py-2">
                   <span className="w-8 text-center text-2xl" aria-hidden="true">
@@ -195,9 +258,9 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
               ))}
             </ol>
           ) : (
-            <p className="mt-3 text-grape-700">Stars appear here as kids finish their tasks.</p>
+            <p className="text-grape-700">Stars appear here as kids finish their tasks.</p>
           )}
-        </div>
+        </CollapsibleSection>
       </section>
 
       <NotificationToggle onNotify={notify} />
@@ -205,104 +268,93 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
       <SuggestionInbox suggestions={suggestions} onDecide={decideSuggestion} />
       <RewardIdeaInbox suggestions={rewardIdeas} onDecide={decideRewardIdea} />
 
-      <section className="mb-6 grid gap-6 lg:grid-cols-2">
-        {family && <FamilyPanel family={family} currentUserId={user.id} run={refreshAfter} onNotify={notify} />}
-        <div ref={kidsRef} className="card scroll-mt-24 border-bubble-200">
-          <h2 className="text-2xl text-grape-900">🌟 Kids</h2>
-          <p className="mt-1 text-grape-700">Each kid gets their own login. They see only their own missions, stars and rewards.</p>
-          {addingKid ? (
-            <div className="mt-5">
-              <AddKidForm parentName={user.full_name?.split(' ')[0]} onSubmit={addKid} onCancel={() => setAddingKid(false)} />
-            </div>
-          ) : (
-            <button type="button" className="btn-success mt-5 w-full sm:w-auto" onClick={() => setAddingKid(true)}>
-              ➕ Add a kid
-            </button>
-          )}
-        </div>
-      </section>
+      <div className="mb-6">
+        {family && <FamilyPanel family={family} currentUserId={user.id} run={refreshAfter} onNotify={notify} onAddKid={() => setAddingKid(true)} />}
+      </div>
 
       <AllowanceCard kids={kids} allowances={allowances} run={refreshAfter} />
 
       <WeekChart version={version} />
 
-      <div ref={formRef} className="mb-6 scroll-mt-24">
-        {formOpen ? (
-          <section className="card border-bubble-200">
-            <h2 className="mb-4 text-2xl text-grape-900">{editing ? '✏️ Edit task' : '✨ New task'}</h2>
-            <TaskForm
-              key={editing?.id ?? 'new'}
-              kids={kids}
-              editing={editing}
-              onSubmit={saveTask}
-              onCancel={closeForm}
-              onAddKid={() => {
-                setAddingKid(true)
-                kidsRef.current!.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }}
+      <div ref={missionsRef} className="mb-6 scroll-mt-24">
+        <CollapsibleSection id="parent-missions" title="🎯 Missions" className="card border-grape-100">
+          <div ref={formRef} className="mb-6 scroll-mt-24">
+            {formOpen ? (
+              <section className="card border-bubble-200">
+                <h2 className="mb-4 text-2xl text-grape-900">{editing ? '✏️ Edit task' : '✨ New task'}</h2>
+                <TaskForm
+                  key={editing?.id ?? 'new'}
+                  kids={kids}
+                  editing={editing}
+                  onSubmit={saveTask}
+                  onCancel={closeForm}
+                  onAddKid={() => setAddingKid(true)}
+                />
+              </section>
+            ) : (
+              <button type="button" className="btn-pink w-full text-lg sm:w-auto" onClick={() => setFormOpen(true)}>
+                ➕ New task
+              </button>
+            )}
+          </div>
+
+          <div className="mb-6 space-y-3">
+            <FilterRow label="Status" options={STATUS_FILTERS} value={statusFilter} onChange={setStatusFilter} />
+            <FilterRow label="Kind" options={KIND_FILTERS} value={kindFilter} onChange={setKindFilter} />
+            <FilterRow
+              label="Kid"
+              options={[{ value: 'all', label: '🌈 All kids' }, ...kids.map((kid) => ({ value: kid.id, label: `${avatarFor(kid)} ${userName(kid)}` }))]}
+              value={kidFilter}
+              onChange={setKidFilter}
             />
-          </section>
-        ) : (
-          <button type="button" className="btn-pink w-full text-lg sm:w-auto" onClick={() => setFormOpen(true)}>
-            ➕ New task
-          </button>
-        )}
+          </div>
+
+          <TaskSections
+            tasks={visible}
+            empty={<>🪁 No tasks here yet. Tap “New task” to start the fun!</>}
+            renderTask={(task) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                viewer="parent"
+                kids={kids}
+                tickets={shownTickets(task)}
+                onDecide={decide}
+                onStatusChange={(taskId, status: TaskStatus) => refreshAfter(() => updateTaskStatus(taskId, status))}
+                onOccurrenceStatusChange={(occurrenceId, status) => refreshAfter(() => updateOccurrenceStatus(occurrenceId, status))}
+                onAdvance={(taskId) => refreshAfter(() => advanceTask(taskId), 'Passed to the next kid! 🔄')}
+                onEdit={(t) => {
+                  setEditing(t)
+                  setFormOpen(true)
+                }}
+                onShowLog={(t) => attempt(async () => setLog({ task: t, entries: await fetchTaskLogs(t.id) }))}
+                onDelete={setDeleting}
+              />
+            )}
+          />
+        </CollapsibleSection>
       </div>
 
-      <nav aria-label="Filter by kid" className="-mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-2">
-        {[{ id: 'all' as const, label: '🌈 Everyone' }, ...kids.map((kid) => ({ id: kid.id, label: `${avatarFor(kid)} ${userName(kid)}` }))].map(
-          (option) => (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={filter === option.id}
-              onClick={() => setFilter(option.id)}
-              className={`${filter === option.id ? 'btn-primary' : 'btn-ghost'} btn-sm shrink-0`}
-            >
-              {option.label}
-            </button>
-          ),
-        )}
-      </nav>
-
-      <TaskSections
-        tasks={visible}
-        empty={<>🪁 No tasks here yet. Tap “New task” to start the fun!</>}
-        renderTask={(task) => (
-          <TaskCard
-            key={task.id}
-            task={task}
-            viewer="parent"
-            kids={kids}
-            onStatusChange={(taskId, status: TaskStatus) => refreshAfter(() => updateTaskStatus(taskId, status))}
-            onOccurrenceStatusChange={(occurrenceId, status) => refreshAfter(() => updateOccurrenceStatus(occurrenceId, status))}
-            onAdvance={(taskId) => refreshAfter(() => advanceTask(taskId), 'Passed to the next kid! 🔄')}
-            onEdit={(t) => {
-              setEditing(t)
-              setFormOpen(true)
-            }}
-            onShowLog={(t) => attempt(async () => setLog({ task: t, entries: await fetchTaskLogs(t.id) }))}
-            onDelete={setDeleting}
-          />
-        )}
-      />
-
       <section className="mt-10 grid gap-6 lg:grid-cols-2">
-        <div className="card border-sunny-200">
-          <h2 className="text-2xl text-grape-900">🎁 Rewards</h2>
-          <p className="mb-4 mt-1 text-grape-700">Kids spend their stars on these. Spent stars are never taken back.</p>
+        <CollapsibleSection id="parent-shop" title="🎁 Rewards" className="card border-sunny-200">
+          <p className="mb-4 text-grape-700">Kids spend their stars on these. Spent stars are never taken back.</p>
           <RewardsManager rewards={rewards} run={refreshAfter} />
-        </div>
-        <div className="card border-bubble-200">
-          <h2 className="text-2xl text-grape-900">🛎️ Reward requests</h2>
-          <p className="mb-4 mt-1 text-grape-700">When a kid asks for a reward, hand it over here and tap Fulfill.</p>
+        </CollapsibleSection>
+        <CollapsibleSection id="parent-rewards" title="🛎️ Reward requests" className="card border-bubble-200">
+          <p className="mb-4 text-grape-700">When a kid asks for a reward, hand it over here and tap Fulfill.</p>
           <RedemptionList
             redemptions={redemptions}
             emptyText="No requests yet. They show up here when a kid spends stars."
             onFulfill={(id) => refreshAfter(() => fulfillRedemption(id), 'Handed over! 🎁')}
           />
-        </div>
+        </CollapsibleSection>
       </section>
+
+      {addingKid && (
+        <Modal title="Add a kid" subtitle="Family member" onClose={() => setAddingKid(false)}>
+          <AddKidForm parentName={user.full_name?.split(' ')[0]} onSubmit={addKid} onCancel={() => setAddingKid(false)} />
+        </Modal>
+      )}
 
       {log && (
         <Modal title={log.task.title} subtitle="Status history" onClose={() => setLog(null)}>

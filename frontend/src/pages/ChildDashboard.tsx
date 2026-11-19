@@ -13,8 +13,11 @@ import {
   updateProfile,
   updateTaskStatus,
 } from '../api'
-import type { Allowance, ChildStats, ProfileUpdate, Redemption, Reward, RewardSuggestionInput, SuggestionInput, Task, User } from '../types'
+import type { Allowance, Badge, ChildStats, ProfileUpdate, Redemption, Reward, RewardSuggestionInput, SuggestionInput, Task, User } from '../types'
+import Avatar from '../components/Avatar'
+import BadgeCelebration from '../components/BadgeCelebration'
 import BadgeGrid from '../components/BadgeGrid'
+import CollapsibleSection from '../components/CollapsibleSection'
 import CoinChangeList from '../components/CoinChangeList'
 import CoinProgress from '../components/CoinProgress'
 import Confetti from '../components/Confetti'
@@ -29,7 +32,8 @@ import SuggestRewardForm from '../components/SuggestRewardForm'
 import TaskCard from '../components/TaskCard'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
-import { avatarFor, currentOccurrence, userName } from '../lib/tasks'
+import { takeNewBadges } from '../lib/badges'
+import { currentOccurrence, userName } from '../lib/tasks'
 
 interface ChildDashboardProps {
   user: User
@@ -60,6 +64,8 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const [editingProfile, setEditingProfile] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
   const [suggestingReward, setSuggestingReward] = useState(false)
+  /** Badges earned since the kid was last celebrated, shown one at a time. */
+  const [badgeQueue, setBadgeQueue] = useState<Badge[]>([])
   const { toast, attempt, notify } = useToast()
 
   const load = useCallback(async () => {
@@ -72,11 +78,13 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
     ])
     setTasks(nextTasks)
     setStats(nextStats)
+    const newBadges = takeNewBadges(user.id, nextStats.badges)
+    if (newBadges.length > 0) setBadgeQueue((queue) => [...queue, ...newBadges])
     setRewards(nextRewards)
     setRedemptions(nextRedemptions)
     setAllowance(nextAllowance)
     setLoaded(true)
-  }, [])
+  }, [user.id])
 
   useEffect(() => {
     attempt(load)
@@ -120,26 +128,15 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
       {allowance && (
         <>
           <CoinProgress allowance={allowance} viewer="kid" />
-          <section className="card mb-8 border-leaf-200" aria-labelledby="coin-changes-heading">
-            <h2 id="coin-changes-heading" className="text-2xl text-grape-900">
-              🪙 Coin changes this period
-            </h2>
-            <div className="mt-4">
-              <CoinChangeList changes={allowance.changes} />
-            </div>
-          </section>
+          <CollapsibleSection id="kid-coins" title="🪙 Coin changes this period" className="card mb-8 border-leaf-200">
+            <CoinChangeList changes={allowance.changes} />
+          </CollapsibleSection>
         </>
       )}
 
       <section className="card mb-8 border-sunny-200 bg-gradient-to-br from-sunny-100 via-white to-bubble-50">
         <div className="flex items-center gap-4">
-          <span
-            className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full text-5xl shadow-chunky"
-            style={{ backgroundColor: user.color ?? undefined }}
-            aria-hidden="true"
-          >
-            {avatarFor(user)}
-          </span>
+          <Avatar user={user} className="h-20 w-20 text-5xl shadow-chunky" />
           <div className="min-w-0 flex-1">
             <h1 className="text-3xl text-grape-900 sm:text-4xl">Hi {userName(user).split(' ')[0]}! 👋</h1>
             <p className="text-grape-700">Ready for today's adventure?</p>
@@ -189,53 +186,43 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
       <NotificationToggle onNotify={notify} />
 
       {loaded && (
-        <TaskSections
-          tasks={[...tasks].sort((a, b) => Number(isDone(a)) - Number(isDone(b)))}
-          empty={<>🎈 No tasks right now. Go play!</>}
-          renderTask={(task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              viewer="child"
-              childId={user.id}
-              onComplete={(taskId) => finish(() => completeTask(taskId), task.requires_approval)}
-              onCompleteOccurrence={(occurrenceId) => finish(() => completeOccurrence(occurrenceId), task.requires_approval)}
-              onStart={(taskId) => attempt(() => updateTaskStatus(taskId, 'in_progress').then(load), "Go go go! 🚀")}
-            />
-          )}
-        />
+        <CollapsibleSection id="kid-missions" title="📋 My missions" className="">
+          <TaskSections
+            tasks={[...tasks].sort((a, b) => Number(isDone(a)) - Number(isDone(b)))}
+            empty={<>🎈 No tasks right now. Go play!</>}
+            renderTask={(task) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                viewer="child"
+                childId={user.id}
+                onComplete={(taskId) => finish(() => completeTask(taskId), task.requires_approval)}
+                onCompleteOccurrence={(occurrenceId) => finish(() => completeOccurrence(occurrenceId), task.requires_approval)}
+                onStart={(taskId) => attempt(() => updateTaskStatus(taskId, 'in_progress').then(load), "Go go go! 🚀")}
+              />
+            )}
+          />
+        </CollapsibleSection>
       )}
 
-      <section className="card mt-8 border-sunny-200" aria-labelledby="shop-heading">
-        <h2 id="shop-heading" className="text-2xl text-grape-900">
-          🛍️ Reward shop
-        </h2>
-        <p className="mb-4 mt-1 text-grape-700">
-          You have ⭐ {stats.balance} to spend.
-        </p>
-        <button type="button" className="btn-sunny btn-sm mb-4" onClick={() => setSuggestingReward(true)}>
+      <CollapsibleSection id="kid-shop" title="🛍️ Reward shop" className="card mt-8 border-sunny-200">
+        <p className="mb-4 text-grape-700">You have ⭐ {stats.balance} to spend.</p>
+        <RewardShop rewards={rewards} balance={stats.balance} onRedeem={redeem} />
+      </CollapsibleSection>
+
+      <CollapsibleSection id="kid-suggest" title="💡 Reward ideas" className="card mt-8 border-sunny-200">
+        <button type="button" className="btn-sunny btn-sm" onClick={() => setSuggestingReward(true)}>
           💡 Suggest a reward
         </button>
-        <RewardShop rewards={rewards} balance={stats.balance} onRedeem={redeem} />
-      </section>
+      </CollapsibleSection>
 
-      <section className="card mt-8 border-grape-100" aria-labelledby="badges-heading">
-        <h2 id="badges-heading" className="text-2xl text-grape-900">
-          🏅 My badges
-        </h2>
-        <div className="mt-4">
-          <BadgeGrid badges={stats.badges} />
-        </div>
-      </section>
+      <CollapsibleSection id="kid-badges" title="🏅 My badges" className="card mt-8 border-grape-100">
+        <BadgeGrid badges={stats.badges} />
+      </CollapsibleSection>
 
-      <section className="card mt-8 border-bubble-200" aria-labelledby="my-rewards-heading">
-        <h2 id="my-rewards-heading" className="text-2xl text-grape-900">
-          🎁 My rewards
-        </h2>
-        <div className="mt-4">
-          <RedemptionList redemptions={redemptions} emptyText="Nothing yet. Save up your stars and pick a treat! ⭐" />
-        </div>
-      </section>
+      <CollapsibleSection id="kid-rewards" title="🎁 My rewards" className="card mt-8 border-bubble-200">
+        <RedemptionList redemptions={redemptions} emptyText="Nothing yet. Save up your stars and pick a treat! ⭐" />
+      </CollapsibleSection>
 
       {editingProfile && (
         <Modal title="My look" subtitle="Make it yours" onClose={() => setEditingProfile(false)}>
@@ -247,6 +234,10 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
         <Modal title="Suggest a mission" subtitle="Your idea goes to a grown-up" onClose={() => setSuggesting(false)}>
           <SuggestMissionForm onSubmit={sendSuggestion} onCancel={() => setSuggesting(false)} />
         </Modal>
+      )}
+
+      {badgeQueue.length > 0 && (
+        <BadgeCelebration key={badgeQueue[0].key} badge={badgeQueue[0]} onClose={() => setBadgeQueue((queue) => queue.slice(1))} />
       )}
 
       {suggestingReward && (

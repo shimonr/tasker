@@ -32,7 +32,10 @@ export default function CoinProgress({ allowance, viewer }: CoinProgressProps) {
   const body = (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-4xl font-bold text-grape-900">{`🪙 ${coins}`}</p>
+        <p className="flex flex-wrap items-baseline gap-3 text-4xl font-bold text-grape-900">
+          <span>{`🪙 ${coins}`}</span>
+          {target !== null && <span className="chip bg-sunny-100 text-base text-grape-900">{`${Math.round(percent)}%`}</span>}
+        </p>
         {target !== null && <p className="text-lg font-semibold text-grape-700">of {target}</p>}
       </div>
       <div

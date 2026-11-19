@@ -46,6 +46,22 @@ describe('CoinProgress', () => {
     expect(screen.getByText('23 more coins to earn your allowance')).toBeInTheDocument()
   })
 
+  it('shows the percentage of the target next to the coins, clamped to 0 to 100 in the text', () => {
+    const { rerender } = render(<CoinProgress allowance={allowance({ coins: 6 })} viewer="kid" />)
+    expect(screen.getByText('30%')).toBeInTheDocument()
+    expect(screen.getByText('🪙 6').parentElement).toHaveTextContent('🪙 630%')
+    rerender(<CoinProgress allowance={allowance({ coins: 26 })} viewer="kid" />)
+    expect(screen.getByText('100%')).toBeInTheDocument()
+    rerender(<CoinProgress allowance={allowance({ coins: -3 })} viewer="kid" />)
+    expect(screen.getByText('0%')).toBeInTheDocument()
+  })
+
+  it('leaves out the percentage when there is no target to measure against', () => {
+    render(<CoinProgress allowance={allowance({ target: null, coins: 4 })} viewer="parent" />)
+    expect(screen.getByText('🪙 4')).toBeInTheDocument()
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+  })
+
   it('asks a kid to wait for a grown-up when there is no target', () => {
     render(<CoinProgress allowance={allowance({ target: null, coins: 4 })} viewer="kid" />)
     expect(screen.getByText('Your grown-up has not set an allowance target yet')).toBeInTheDocument()

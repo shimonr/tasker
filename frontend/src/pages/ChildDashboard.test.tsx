@@ -20,6 +20,7 @@ vi.mock('../api', () => ({
   fetchPushConfig: vi.fn(),
   subscribePush: vi.fn(),
   unsubscribePush: vi.fn(),
+  fetchHealth: vi.fn().mockRejectedValue(new Error('offline')),
 }))
 
 const done = task({ id: 7, title: 'Done chore', assignments: [assignment(mia.id, { completed: true })] })
@@ -30,6 +31,7 @@ const cardFor = (title: string) => screen.getByRole('heading', { name: title }).
 
 describe('ChildDashboard', () => {
   beforeEach(() => {
+    localStorage.clear()
     vi.mocked(fetchChildTasks).mockResolvedValue([done, task(), recurringTask()])
     vi.mocked(fetchChildStats).mockResolvedValue(childStats({ stars: 12, spent: 4, balance: 8, completed_count: 5, streak_days: 3 }))
     vi.mocked(fetchChildRewards).mockResolvedValue([])
@@ -117,7 +119,12 @@ describe('ChildDashboard', () => {
     expect(screen.getByText('Hi mia! 👋')).toBeInTheDocument()
     expect(screen.queryByRole('progressbar', { name: "Today's progress" })).not.toBeInTheDocument()
     expect(screen.getByText(/The shop is empty/)).toBeInTheDocument()
-    expect(screen.getByText(/Nothing yet. Save up your stars/)).toBeInTheDocument()
+  })
+
+  it('shows My rewards as empty until the kid has redeemed something', async () => {
+    vi.mocked(fetchChildRedemptions).mockResolvedValue([])
+    renderDashboard()
+    expect(await screen.findByText('Nothing yet. Save up your stars and pick a treat! ⭐')).toBeInTheDocument()
   })
 
   it('uses the avatar and colour the kid picked', async () => {
@@ -174,7 +181,16 @@ describe('ChildDashboard', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Not enough stars yet')
   })
 
-  it('lists my reward requests and badges, earned in colour and locked in grey', async () => {
+  it('My rewards lists only the rewards the kid has redeemed, not the rest of the shop', async () => {
+    vi.mocked(fetchChildRewards).mockResolvedValue([reward({ id: 3, name: 'Movie pick', emoji: null, cost: 5 })])
+    vi.mocked(fetchChildRedemptions).mockResolvedValue([redemption({ status: 'requested', reward_name: 'Ice cream' })])
+    renderDashboard()
+    const myRewards = within(await screen.findByRole('list', { name: 'My rewards' }))
+    expect(myRewards.getByText('Ice cream')).toBeInTheDocument()
+    expect(myRewards.queryByText('Movie pick')).not.toBeInTheDocument()
+  })
+
+  it('lists my badges, earned in colour and locked in grey', async () => {
     vi.mocked(fetchChildRedemptions).mockResolvedValue([redemption({ status: 'fulfilled', reward_name: 'Ice cream' })])
     vi.mocked(fetchChildStats).mockResolvedValue(
       childStats({
@@ -252,6 +268,13 @@ describe('ChildDashboard', () => {
     expect(suggestMission).toHaveBeenCalledTimes(1)
   })
 
+  it('offers Suggest a reward even when the shop has nothing to buy yet', async () => {
+    vi.mocked(fetchChildRewards).mockResolvedValue([])
+    renderDashboard()
+    expect(await screen.findByRole('button', { name: '💡 Suggest a reward' })).toBeInTheDocument()
+    expect(screen.getByText(/The shop is empty/)).toBeInTheDocument()
+  })
+
   it('suggests a reward to a grown-up with an emoji and a cost, and closes the form', async () => {
     vi.mocked(suggestReward).mockResolvedValue({ id: 2, name: 'Ice cream', emoji: '🍦', cost: 2, child_id: mia.id, child_name: 'Mia', created_at: '2026-01-05T09:00:00Z' })
     renderDashboard()
@@ -306,7 +329,7 @@ describe('ChildDashboard', () => {
     expect(within(changes).getAllByRole('listitem')[0]).toHaveTextContent('Left the bike out')
     expect(within(changes).getAllByRole('listitem')[0]).toHaveTextContent('Dad Rivera')
     expect(within(changes).getAllByRole('listitem')[1]).toHaveTextContent('+5')
-    expect(screen.getByRole('heading', { name: '🪙 Coin changes this period' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Coin changes this period/ })).toBeInTheDocument()
     expect(coins.compareDocumentPosition(screen.getByRole('heading', { name: 'Hi Mia! 👋' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(fetchChildAllowance).toHaveBeenCalledTimes(1)
   })
@@ -317,5 +340,72 @@ describe('ChildDashboard', () => {
     expect(await screen.findByText('Your grown-up has not set an allowance target yet')).toBeInTheDocument()
     expect(screen.getByText('No coin changes yet')).toBeInTheDocument()
     expect(screen.queryByText(/of 20/)).not.toBeInTheDocument()
+  })
+
+  it('greets the kid with their photo when they have one', async () => {
+    renderDashboard({ ...mia, avatar_photo: 'data:image/jpeg;base64,PHOTO' })
+    expect(await screen.findByRole('heading', { name: 'Hi Mia! 👋' })).toBeInTheDocument()
+    expect(document.querySelector('img')).toHaveAttribute('src', 'data:image/jpeg;base64,PHOTO')
+  })
+
+  it('lets a kid minimize each section, and remembers it, while the greeting and Suggest a reward stay put', async () => {
+    vi.mocked(fetchChildStats).mockResolvedValue(childStats({ badges: [{ key: 'first_task', title: 'First mission', emoji: '🎯', earned: true }] }))
+    const { unmount } = renderDashboard()
+    expect(await screen.findByText('✅ Earned!')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /My badges/ }))
+    expect(screen.queryByText('✅ Earned!')).not.toBeInTheDocument()
+    expect(localStorage.getItem('section-open:kid-badges')).toBe('false')
+    await userEvent.click(screen.getByRole('button', { name: /Reward shop/ }))
+    expect(screen.queryByText(/The shop is empty/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '💡 Suggest a reward' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Hi Mia! 👋' })).toBeInTheDocument()
+    unmount()
+
+    renderDashboard()
+    expect(await screen.findByRole('button', { name: /My badges/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: /Reward shop/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  describe('new badges', () => {
+    const streak = { key: 'streak_3', title: 'On a roll', emoji: '🔥', earned: false }
+    const earnedStreak = { ...streak, earned: true }
+
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }))
+    })
+
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('is silent on the first visit, even when badges are already earned', async () => {
+      vi.mocked(fetchChildStats).mockResolvedValue(childStats({ badges: [earnedStreak] }))
+      renderDashboard()
+      expect(await screen.findByText('Hi Mia! 👋')).toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(localStorage.getItem('badges-seen:2')).toBe(JSON.stringify(['streak_3']))
+    })
+
+    it('celebrates a badge earned since the last visit, once', async () => {
+      vi.mocked(fetchChildStats).mockResolvedValueOnce(childStats({ badges: [streak] })).mockResolvedValue(childStats({ badges: [earnedStreak] }))
+      renderDashboard()
+      const oneTime = await screen.findByRole('region', { name: /One-time missions/ })
+      await userEvent.click(within(oneTime).getByRole('button', { name: '✅ I did it!' }))
+      const popup = await screen.findByRole('dialog', { name: '🏅 New badge: On a roll!' })
+      expect(within(popup).getByText('🔥')).toBeInTheDocument()
+      expect(within(popup).getByTestId('confetti')).toBeInTheDocument()
+      await userEvent.click(within(popup).getByRole('button', { name: 'Yay! 🎉' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(localStorage.getItem('badges-seen:2')).toBe(JSON.stringify(['streak_3']))
+    })
+
+    it('shows the still version when the device asks for reduced motion', async () => {
+      vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }))
+      vi.mocked(fetchChildStats).mockResolvedValueOnce(childStats({ badges: [streak] })).mockResolvedValue(childStats({ badges: [earnedStreak] }))
+      renderDashboard()
+      const oneTime = await screen.findByRole('region', { name: /One-time missions/ })
+      await userEvent.click(within(oneTime).getByRole('button', { name: '✅ I did it!' }))
+      const popup = await screen.findByRole('dialog', { name: '🏅 New badge: On a roll!' })
+      expect(popup.querySelector('[data-motion="static"]')).toBeInTheDocument()
+      expect(within(popup).queryByTestId('confetti')).not.toBeInTheDocument()
+    })
   })
 })

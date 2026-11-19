@@ -17,7 +17,7 @@ describe('SuggestionInbox', () => {
   it('lists each idea with the kid who sent it, and lets a parent approve or decline it', async () => {
     const onDecide = vi.fn()
     render(<SuggestionInbox suggestions={ideas} onDecide={onDecide} />)
-    expect(screen.getByRole('heading', { name: '💡 Ideas from your kids (2)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /💡 Ideas from your kids \(2\)/ })).toBeInTheDocument()
     const [first, second] = screen.getAllByRole('listitem')
     expect(first).toHaveTextContent('Mia suggests “Wash the car”')
     expect(within(first).getByText('Inside too')).toBeInTheDocument()

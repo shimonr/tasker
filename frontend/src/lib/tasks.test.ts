@@ -12,11 +12,13 @@ import {
   nameFor,
   pendingApprovals,
   shiftDate,
+  ticketsFor,
   toDateInput,
   todayInput,
   userName,
+  type Ticket,
 } from './tasks'
-import { assignment, leo, mia, occurrence, recurringTask, rotatingTask, task } from '../test/fixtures'
+import { assignment, leo, mia, occurrence, parent, recurringTask, rotatingTask, task } from '../test/fixtures'
 
 describe('task helpers', () => {
   it('groups tasks into ordered, non-empty sections', () => {
@@ -105,5 +107,88 @@ describe('family helpers', () => {
       { key: 'occurrence-49', who: 'A kid', title: 'Brush teeth', kind: 'occurrence', occurrenceId: 49, date: '2026-01-02T00:00:00Z' },
     ])
     expect(pendingApprovals([task()], [mia])).toEqual([])
+  })
+})
+
+describe('ticketsFor', () => {
+  const kids = [mia, leo]
+  const statuses = (tickets: Ticket[]) => tickets.map((t) => [t.who, t.status])
+  const DAY = '2026-01-03T00:00:00Z'
+
+  it('gives a one-time or taking-turns mission one ticket per kid, with that kid’s own status', () => {
+    const shared = task({ status: 'in_progress', assignments: [assignment(mia.id, { completed: true }), assignment(leo.id, { awaiting_approval: true })] })
+    const [miaTicket, leoTicket] = ticketsFor(shared, kids)
+    expect(statuses([miaTicket, leoTicket])).toEqual([
+      ['Mia', 'completed'],
+      ['leo', 'waiting'],
+    ])
+    expect(leoTicket.approval).toEqual({ kind: 'task', key: 'task-1-3', who: 'leo', title: 'Tidy room', taskId: 1, childId: leo.id })
+    expect(miaTicket.approval).toBeUndefined()
+  })
+
+  it('gives a kid who has not finished the mission’s own status, and a mission a grown-up finished is done for everyone on it', () => {
+    expect(statuses(ticketsFor(task({ status: 'pending', assignments: [assignment(mia.id), assignment(leo.id)] }), kids))).toEqual([
+      ['Mia', 'pending'],
+      ['leo', 'pending'],
+    ])
+    expect(statuses(ticketsFor(task({ status: 'completed', assignments: [assignment(mia.id)] }), kids))).toEqual([['Mia', 'completed']])
+  })
+
+  it('has no tickets for a mission with nobody on it', () => {
+    expect(ticketsFor(task({ assignments: [] }), kids)).toEqual([])
+  })
+
+  it('gives each kid on a repeat a ticket for today, and only the kid who asked a waiting one', () => {
+    const repeat = recurringTask({
+      assignments: [assignment(mia.id), assignment(leo.id)],
+      occurrences: [occurrence(21, DAY, { awaiting_approval: true, completed_by: mia.id }), occurrence(20, '2026-01-02T00:00:00Z', { status: 'completed' })],
+    })
+    const [miaTicket, leoTicket] = ticketsFor(repeat, kids)
+    expect(statuses([miaTicket, leoTicket])).toEqual([
+      ['Mia', 'waiting'],
+      ['leo', 'pending'],
+    ])
+    expect(miaTicket.approval).toEqual({ kind: 'occurrence', key: 'occurrence-21-2', who: 'Mia', title: 'Brush teeth', occurrenceId: 21, date: DAY })
+  })
+
+  it('shows a finished repeat as done for the kid who finished it, and to do for the others', () => {
+    const repeat = recurringTask({ assignments: [assignment(mia.id), assignment(leo.id)], occurrences: [occurrence(21, DAY, { status: 'completed', completed_by: leo.id })] })
+    expect(statuses(ticketsFor(repeat, kids))).toEqual([
+      ['Mia', 'pending'],
+      ['leo', 'completed'],
+    ])
+  })
+
+  it('counts a repeat a grown-up finished, or one nobody recorded, as done for everyone on it', () => {
+    const byParent = recurringTask({ assignments: [assignment(mia.id), assignment(leo.id)], occurrences: [occurrence(21, DAY, { status: 'completed', completed_by: parent.id })] })
+    expect(statuses(ticketsFor(byParent, kids))).toEqual([
+      ['Mia', 'completed'],
+      ['leo', 'completed'],
+    ])
+    const unrecorded = recurringTask({ assignments: [assignment(mia.id)], occurrences: [occurrence(21, DAY, { status: 'completed' })] })
+    expect(statuses(ticketsFor(unrecorded, kids))).toEqual([['Mia', 'completed']])
+  })
+
+  it('keeps a waiting job visible when its kid has left the mission, or nobody recorded it', () => {
+    const left = recurringTask({ assignments: [assignment(mia.id)], occurrences: [occurrence(21, DAY, { awaiting_approval: true, completed_by: leo.id })] })
+    expect(statuses(ticketsFor(left, kids))).toEqual([
+      ['Mia', 'pending'],
+      ['leo', 'waiting'],
+    ])
+    const anonymous = recurringTask({ assignments: [assignment(mia.id)], occurrences: [occurrence(21, DAY, { awaiting_approval: true })] })
+    expect(statuses(ticketsFor(anonymous, kids))).toEqual([
+      ['Mia', 'pending'],
+      ['A kid', 'waiting'],
+    ])
+  })
+
+  it('shows a repeat that has not started, or has a status set, to each kid', () => {
+    expect(statuses(ticketsFor(recurringTask({ occurrences: [], assignments: [assignment(mia.id), assignment(leo.id)] }), kids))).toEqual([
+      ['Mia', 'pending'],
+      ['leo', 'pending'],
+    ])
+    expect(statuses(ticketsFor(recurringTask({ assignments: [assignment(mia.id)], occurrences: [occurrence(21, DAY, { status: 'failed' })] }), kids))).toEqual([
+      ['Mia', 'failed'],
+    ])
   })
 })
