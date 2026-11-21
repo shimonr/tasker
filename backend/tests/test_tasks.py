@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app import crud, models
+from app import auth, crud, main, models
 from app.timeutil import utcnow
 from conftest import login, make_user
 
@@ -97,16 +97,22 @@ def test_children_cannot_see_tasks_not_assigned_to_them(client, family):
     assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=stranger).status_code == 404
 
 
-def test_delete_task_and_status_log(client, family):
+def test_history_follows_completion_and_reopening(client, db, family):
     task = create(client, family)
     h = family["parent_h"]
-    client.post(f"/api/tasks/{task['id']}/status", json={"status": "in_progress"}, headers=h)
-    client.post(f"/api/tasks/{task['id']}/status", json={"status": "in_progress"}, headers=h)  # no-op, not logged
+    client.post(f"/api/tasks/{task['id']}/status", json={"status": "in_progress"}, headers=h)  # not a history event
+    client.post(f"/api/tasks/{task['id']}/status", json={"status": "completed"}, headers=h)
+    client.post(f"/api/tasks/{task['id']}/status", json={"status": "completed"}, headers=h)  # no-op
+    client.post(f"/api/tasks/{task['id']}/status", json={"status": "pending"}, headers=h)
     logs = client.get(f"/api/parent/tasks/{task['id']}/log", headers=h).json()
-    assert [(log["previous_status"], log["new_status"]) for log in logs] == [("pending", "in_progress"), ("pending", "pending")]
-    assert logs[0]["changed_by"] == family["parent"]
+    assert [(log["kind"], log["child_name"], log["occurrence_date"], log["note"]) for log in logs] == [
+        ("reset", None, None, None),
+        ("completed", None, None, None),
+        ("created", None, None, None),
+    ]
     assert client.delete(f"/api/parent/tasks/{task['id']}", headers=h).json() == {"message": "Task deleted"}
     assert client.get("/api/parent/tasks", headers=h).json() == []
+    assert db.query(models.TaskEvent).count() == 0
 
 
 # ---------------------------------------------------------------- update
@@ -171,7 +177,11 @@ def test_rotating_task_rotates_through_every_child_in_order(client, family, sent
     assert sent_emails[-1] == ("send_task_assigned", ("ben@example.com", "Ben", "Chore", "Mom", True))
 
 
-def test_completing_rotating_task_hands_it_to_next_child_then_finishes_round(client, family, sent_emails):
+def current_task(client, family, task_id):
+    return next(t for t in client.get("/api/parent/tasks", headers=family["parent_h"]).json() if t["id"] == task_id)
+
+
+def test_completing_rotating_task_hands_it_to_next_child(client, family, sent_emails):
     ann, ben, cat = family["kids"]
     task = create(client, family, task_type="rotating", assignee_ids=[ann, ben, cat])
     sent_emails.clear()
@@ -186,18 +196,88 @@ def test_completing_rotating_task_hands_it_to_next_child_then_finishes_round(cli
     ]
     assert child_titles(client, family["kid_h"][0]) == []
     assert child_titles(client, family["kid_h"][1]) == ["Chore"]
-    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][1])
-    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][2])
 
-    task = client.get("/api/parent/tasks", headers=family["parent_h"]).json()[0]
-    assert task["status"] == "completed"
-    assert active_child(task) == []
 
-    # Advancing a finished round starts a new one with the child after the last finisher.
-    task = client.post(f"/api/parent/tasks/{task['id']}/advance", headers=family["parent_h"]).json()
-    assert active_child(task) == [ann]
-    assert task["status"] == "pending"
-    assert not any(a["completed"] for a in task["assignments"])
+def test_turn_goes_round_the_group_and_the_task_never_finishes(client, family):
+    ann, ben, cat = family["kids"]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben, cat])
+    order = []
+    for _ in range(6):  # two full rounds
+        listed = current_task(client, family, task["id"])
+        [turn] = active_child(listed)
+        index = family["kids"].index(turn)
+        order.append(turn)
+        assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][index]).status_code == 200
+
+        after = current_task(client, family, task["id"])
+        assert after["status"] == "pending"
+        next_index = (index + 1) % 3
+        assert active_child(after) == [family["kids"][next_index]]
+        assert child_titles(client, family["kid_h"][index]) == []
+        assert child_titles(client, family["kid_h"][next_index]) == ["Chore"]
+
+    assert order == [ann, ben, cat, ann, ben, cat]
+    # The child who got the turn back starts again: not completed. The others keep their marks.
+    assert {a["child_id"]: a["completed"] for a in after["assignments"]} == {ann: False, ben: True, cat: True}
+
+
+def test_a_turn_stays_with_the_last_child_left(client, family):
+    ann, ben = family["kids"][:2]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben])
+    assert client.delete(f"/api/parent/members/{ben}", headers=family["parent_h"]).status_code == 200
+
+    assert active_child(current_task(client, family, task["id"])) == [ann]
+    assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0]).status_code == 200
+    listed = current_task(client, family, task["id"])
+    assert (listed["status"], active_child(listed)) == ("pending", [ann])
+    assert [(a["completed"], a["is_active"]) for a in listed["assignments"]] == [(False, True)]
+    assert child_titles(client, family["kid_h"][0]) == ["Chore"]
+
+
+def test_editing_assignees_keeps_the_turn_with_the_child_who_has_it(client, family):
+    ann, ben, cat = family["kids"]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben])
+    client.post(f"/api/parent/tasks/{task['id']}/advance", headers=family["parent_h"])
+
+    edited = client.put(f"/api/parent/tasks/{task['id']}", json={"assignee_ids": [cat, ben, ann]}, headers=family["parent_h"]).json()
+
+    assert active_child(edited) == [ben]
+    assert child_titles(client, family["kid_h"][1]) == ["Chore"]
+
+
+def test_a_turn_taking_task_cannot_be_marked_finished(client, family):
+    ann, ben = family["kids"][:2]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben])
+    response = client.post(f"/api/tasks/{task['id']}/status", json={"status": "completed"}, headers=family["parent_h"])
+    assert response.status_code == 400
+    assert active_child(current_task(client, family, task["id"])) == [ann]
+
+
+def test_removing_the_child_with_the_turn_hands_it_to_the_next_child(client, family):
+    ann, ben = family["kids"][:2]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben])
+    assert client.delete(f"/api/parent/members/{ann}", headers=family["parent_h"]).status_code == 200
+
+    assert active_child(current_task(client, family, task["id"])) == [ben]
+    assert child_titles(client, family["kid_h"][1]) == ["Chore"]
+
+
+def test_startup_gives_a_stuck_turn_back_to_the_first_child(client, db, family, monkeypatch):
+    monkeypatch.setattr(auth, "SECRET_KEY", auth.SECRET_KEY)  # startup may replace the signing key
+    ann, ben, cat = family["kids"]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben, cat])
+    # Tasks finished under the old rules: every child is done, nobody holds the turn, the task says completed.
+    for assignment in db.query(models.TaskAssignment).filter(models.TaskAssignment.task_id == task["id"]).all():
+        assignment.is_active, assignment.completed = False, True
+    db.get(models.Task, task["id"]).status = models.TaskStatus.completed
+    db.commit()
+
+    main.startup()
+    family = {**family, "parent_h": login(client, "parent"), "kid_h": [login(client, name) for name in ("ann", "ben", "cat")]}
+
+    listed = current_task(client, family, task["id"])
+    assert (listed["status"], active_child(listed)) == ("pending", [ann])
+    assert child_titles(client, family["kid_h"][0]) == ["Chore"]
 
 
 def test_editing_rotating_assignees_moves_turn_when_active_child_removed(client, family):
@@ -273,7 +353,12 @@ def test_occurrence_completion_by_child_and_status_by_parent(client, db, family,
     same = client.put(f"/api/occurrences/{occurrence_id}/status", json={"status": "pending"}, headers=h)
     assert same.status_code == 200
     logs = client.get(f"/api/parent/tasks/{task['id']}/log", headers=h).json()
-    assert [(log["previous_status"], log["new_status"]) for log in logs][:2] == [("completed", "pending"), ("pending", "completed")]
+    day = task["occurrences"][0]["occurrence_date"][:10]
+    assert [(log["kind"], log["child_name"], log["occurrence_date"]) for log in logs] == [
+        ("reset", None, day),
+        ("completed", "Ann", day),
+        ("created", None, None),
+    ]
 
 
 def test_occurrence_permissions(client, db, family):

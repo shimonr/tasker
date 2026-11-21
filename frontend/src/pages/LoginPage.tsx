@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ApiError } from '../api'
 import AuthLayout from '../components/AuthLayout'
+import EnvironmentChip from '../components/EnvironmentChip'
 import ResendVerification from '../components/ResendVerification'
 
 interface LoginPageProps {
@@ -104,6 +105,9 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
           Create a family
         </Link>
       </p>
+      <div className="mt-6 flex justify-center">
+        <EnvironmentChip />
+      </div>
     </AuthLayout>
   )
 }

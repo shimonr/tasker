@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 interface CollapsibleSectionProps {
   /** Remembers whether this section is open, per section, in this browser. */
@@ -6,12 +6,20 @@ interface CollapsibleSectionProps {
   title: ReactNode
   children: ReactNode
   className?: string
+  /** Set to a new non-zero number to open the section, e.g. so a card inside it can be shown. */
+  reveal?: number
 }
 
 /** A card whose body can be minimized. Tap the title row to open or close it. */
-export default function CollapsibleSection({ id, title, children, className = 'card' }: CollapsibleSectionProps) {
+export default function CollapsibleSection({ id, title, children, className = 'card', reveal }: CollapsibleSectionProps) {
   const storageKey = `section-open:${id}`
   const [open, setOpen] = useState(() => localStorage.getItem(storageKey) !== 'false')
+
+  useEffect(() => {
+    if (!reveal) return
+    setOpen(true)
+    localStorage.setItem(storageKey, 'true')
+  }, [reveal, storageKey])
 
   const toggle = () => {
     setOpen(!open)

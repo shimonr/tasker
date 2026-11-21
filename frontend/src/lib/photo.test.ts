@@ -1,4 +1,9 @@
-import { centreSquare, fitPhoto, resizePhoto } from './photo'
+import heic2any from 'heic2any'
+import { centreSquare, fitPhoto, isPicture, resizePhoto } from './photo'
+
+vi.mock('heic2any', () => ({ default: vi.fn(async () => new Blob(['jpeg'], { type: 'image/jpeg' })) }))
+
+const picture = (name: string, type = '') => new File(['picture'], name, { type })
 
 describe('centreSquare', () => {
   it('crops the longer side so the square sits in the middle', () => {
@@ -78,7 +83,7 @@ describe('resizePhoto', () => {
   })
 
   it('draws a centred 256 px square and encodes it as JPEG, lowering the quality until it fits', async () => {
-    const result = await resizePhoto(new Blob(['picture']))
+    const result = await resizePhoto(picture('me.jpg', 'image/jpeg'))
     expect(result).toBe('data:image/jpeg;base64,SMALL')
     expect(drawn).toEqual([[expect.any(FakeImage), 50, 0, 300, 300, 0, 0, 256, 256]])
     expect(sizes).toEqual([256, 256])
@@ -88,13 +93,56 @@ describe('resizePhoto', () => {
 
   it('reports a picture the browser cannot read', async () => {
     imageFails = true
-    await expect(resizePhoto(new Blob(['not a picture']))).rejects.toThrow("Couldn't read that picture. Try a different one.")
+    await expect(resizePhoto(picture('notes.jpg', 'image/jpeg'))).rejects.toThrow("Couldn't read that picture. Try a different one.")
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:picture')
     expect(drawn).toEqual([])
   })
 
   it('reports a browser without a 2D canvas', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
-    await expect(resizePhoto(new Blob(['picture']))).rejects.toThrow("Couldn't read that picture. Try a different one.")
+    await expect(resizePhoto(picture('me.jpg', 'image/jpeg'))).rejects.toThrow("Couldn't read that picture. Try a different one.")
+  })
+})
+
+describe('isPicture', () => {
+  it('accepts images, and HEIC files even when the browser leaves their type empty', () => {
+    expect(isPicture(picture('me.png', 'image/png'))).toBe(true)
+    expect(isPicture(picture('IMG_0001.HEIC'))).toBe(true)
+    expect(isPicture(picture('IMG_0002.heif', 'image/heif'))).toBe(true)
+    expect(isPicture(picture('notes.txt', 'text/plain'))).toBe(false)
+  })
+})
+
+describe('HEIC pictures', () => {
+  beforeEach(() => {
+    vi.mocked(heic2any).mockClear()
+    vi.stubGlobal('Image', class { naturalWidth = 100; naturalHeight = 100; onload = () => {}; onerror = () => {}; set src(_: string) { queueMicrotask(() => this.onload()) } })
+    URL.createObjectURL = vi.fn(() => 'blob:converted')
+    URL.revokeObjectURL = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,CONVERTED')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('converts a HEIC picture to JPEG before resizing it', async () => {
+    const heic = picture('IMG_0001.HEIC')
+    expect(await resizePhoto(heic)).toBe('data:image/jpeg;base64,CONVERTED')
+    expect(heic2any).toHaveBeenCalledWith({ blob: heic, toType: 'image/jpeg', quality: 0.9 })
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg' }))
+  })
+
+  it('takes the first picture when the conversion gives several', async () => {
+    vi.mocked(heic2any).mockResolvedValueOnce([new Blob(['first'], { type: 'image/jpeg' }), new Blob(['second'], { type: 'image/jpeg' })])
+    await resizePhoto(picture('burst.heic', 'image/heic'))
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ size: 5 }))
+  })
+
+  it('reports a HEIC picture that cannot be converted', async () => {
+    vi.mocked(heic2any).mockRejectedValueOnce(new Error('bad heic'))
+    await expect(resizePhoto(picture('broken.heic'))).rejects.toThrow("Couldn't read that picture. Try a different one.")
   })
 })

@@ -8,7 +8,8 @@ import EmojiPicker from '../components/EmojiPicker'
 import FormField, { ColorField } from '../components/FormField'
 import Navbar from '../components/Navbar'
 import { useToast } from '../components/Toast'
-import { resizePhoto } from '../lib/photo'
+import WebcamCapture, { usesWebcam } from '../components/WebcamCapture'
+import { isPicture, resizePhoto } from '../lib/photo'
 import { DEFAULT_COLOR, avatarFor, homeFor, userName } from '../lib/tasks'
 
 interface AccountPageProps {
@@ -28,6 +29,7 @@ export default function AccountPage({ user, onLogout, onUserChange, onNewToken }
   const [email, setEmail] = useState(user.email ?? '')
   const [avatar, setAvatar] = useState(avatarFor(user))
   const [color, setColor] = useState(user.color ?? DEFAULT_COLOR)
+  const [taking, setTaking] = useState(false)
   const { toast, attempt, notify } = useToast()
   const canChangeEmail = user.role !== 'child'
   const unverified = Boolean(user.email) && !user.email_verified
@@ -48,15 +50,27 @@ export default function AccountPage({ user, onLogout, onUserChange, onNewToken }
   /** Keeps the signed-in user up to date after a photo change, the same way the profile save does. */
   const changePhoto = (change: () => Promise<User>, success: string) => attempt(async () => onUserChange(await change()), success)
 
+  /** A snapshot from the webcam goes through the same resize and upload as a picked photo. */
+  const snapPhoto = (picture: File) => {
+    setTaking(false)
+    return changePhoto(async () => uploadPhoto(await resizePhoto(picture)), 'Photo saved! 📸')
+  }
+
   const sendPhoto = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
+    const input = event.target
+    const file = input.files?.[0]
     if (!file) return
-    if (!file.type.startsWith('image/')) {
-      notify("That's not a picture. Pick a JPEG, PNG or WebP photo.", 'error')
+    if (!isPicture(file)) {
+      input.value = ''
+      notify("That's not a picture. Pick a JPEG, PNG, WebP or HEIC photo.", 'error')
       return
     }
-    return changePhoto(async () => uploadPhoto(await resizePhoto(file)), 'Photo saved! 📸')
+    return changePhoto(async () => {
+      // Read the picture into memory before clearing the picker, so the reset does not cut off a file picked from disk.
+      const picture = new File([await file.arrayBuffer()], file.name, { type: file.type })
+      input.value = ''
+      return uploadPhoto(await resizePhoto(picture))
+    }, 'Photo saved! 📸')
   }
 
   return (
@@ -86,10 +100,16 @@ export default function AccountPage({ user, onLogout, onUserChange, onNewToken }
         </h2>
         <p className="mt-1 text-grape-700">Add a picture of you. Without one, your emoji is shown.</p>
         <div className="mt-4 flex flex-wrap gap-3">
-          <label className="btn-sunny btn-sm cursor-pointer focus-within:ring-4 focus-within:ring-grape-200">
-            📷 Take a photo
-            <input type="file" accept="image/*" capture="user" className="sr-only" onChange={sendPhoto} />
-          </label>
+          {usesWebcam() ? (
+            <button type="button" className="btn-sunny btn-sm" onClick={() => setTaking(true)}>
+              📷 Take a photo
+            </button>
+          ) : (
+            <label className="btn-sunny btn-sm cursor-pointer focus-within:ring-4 focus-within:ring-grape-200">
+              📷 Take a photo
+              <input type="file" accept="image/*" capture="user" className="sr-only" onChange={sendPhoto} />
+            </label>
+          )}
           <label className="btn-ghost btn-sm cursor-pointer focus-within:ring-4 focus-within:ring-grape-200">
             🖼️ Upload a photo
             <input type="file" accept="image/*" className="sr-only" onChange={sendPhoto} />
@@ -135,6 +155,17 @@ export default function AccountPage({ user, onLogout, onUserChange, onNewToken }
       </form>
 
       <ChangePasswordCard onNewToken={onNewToken} />
+
+      {taking && (
+        <WebcamCapture
+          onSnap={snapPhoto}
+          onUpload={(event) => {
+            sendPhoto(event)
+            setTaking(false)
+          }}
+          onCancel={() => setTaking(false)}
+        />
+      )}
     </div>
   )
 }

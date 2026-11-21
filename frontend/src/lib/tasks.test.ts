@@ -6,6 +6,7 @@ import {
   formatDate,
   fromDateInput,
   groupTasks,
+  historyLine,
   homeFor,
   kidEmailHint,
   kidEmoji,
@@ -15,6 +16,7 @@ import {
   ticketsFor,
   toDateInput,
   todayInput,
+  turnsFor,
   userName,
   type Ticket,
 } from './tasks'
@@ -138,6 +140,24 @@ describe('ticketsFor', () => {
     expect(ticketsFor(task({ assignments: [] }), kids)).toEqual([])
   })
 
+  it('never gives a taking-turns mission a done ticket: a kid who had a turn waits, and a finished mission reads as to do', () => {
+    const turns = rotatingTask({
+      status: 'completed',
+      assignments: [assignment(mia.id, { completed: true, is_active: false }), assignment(leo.id, { is_active: true })],
+    })
+    expect(statuses(ticketsFor(turns, kids))).toEqual([
+      ['Mia', 'pending'],
+      ['leo', 'pending'],
+    ])
+    const inProgress = rotatingTask({ status: 'in_progress', assignments: [assignment(mia.id, { completed: true, is_active: false }), assignment(leo.id)] })
+    expect(statuses(ticketsFor(inProgress, kids))).toEqual([
+      ['Mia', 'in_progress'],
+      ['leo', 'in_progress'],
+    ])
+    const waiting = rotatingTask({ assignments: [assignment(leo.id, { awaiting_approval: true })] })
+    expect(statuses(ticketsFor(waiting, kids))).toEqual([['leo', 'waiting']])
+  })
+
   it('gives each kid on a repeat a ticket for today, and only the kid who asked a waiting one', () => {
     const repeat = recurringTask({
       assignments: [assignment(mia.id), assignment(leo.id)],
@@ -190,5 +210,53 @@ describe('ticketsFor', () => {
     expect(statuses(ticketsFor(recurringTask({ assignments: [assignment(mia.id)], occurrences: [occurrence(21, DAY, { status: 'failed' })] }), kids))).toEqual([
       ['Mia', 'failed'],
     ])
+  })
+})
+
+describe('turnsFor', () => {
+  it('names the kid with the turn now and the kid after them in rotation order', () => {
+    const { now, next } = turnsFor(rotatingTask())
+    expect(now?.child_id).toBe(mia.id)
+    expect(next?.child_id).toBe(leo.id)
+  })
+
+  it('skips kids who already had their turn this round, and wraps back to the start', () => {
+    const turns = turnsFor(
+      rotatingTask({
+        assignments: [
+          assignment(leo.id, { rotation_order: 1, is_active: false, completed: true }),
+          assignment(mia.id, { rotation_order: 0, is_active: true }),
+          assignment(4, { rotation_order: 2, is_active: false }),
+        ],
+      }),
+    )
+    expect(turns.now?.child_id).toBe(mia.id)
+    expect(turns.next?.child_id).toBe(4)
+  })
+
+  it('has no next kid when everyone else already had a turn, and no turn when nobody is up', () => {
+    expect(turnsFor(rotatingTask({ assignments: [assignment(mia.id, { is_active: true }), assignment(leo.id, { completed: true })] })).next).toBeUndefined()
+    expect(turnsFor(rotatingTask({ assignments: [assignment(mia.id, { is_active: false }), assignment(leo.id, { is_active: false })] }))).toEqual({})
+  })
+})
+
+describe('historyLine', () => {
+  it('names the kid for each kind that is about someone, and leaves the name out when there is none', () => {
+    expect(historyLine({ kind: 'completed', child_name: 'Ann' })).toBe('✅ Done by Ann')
+    expect(historyLine({ kind: 'completed', child_name: null })).toBe('✅ Done')
+    expect(historyLine({ kind: 'approval_requested', child_name: 'Ben' })).toBe('🙋 Asked for approval · Ben')
+    expect(historyLine({ kind: 'approval_requested', child_name: null })).toBe('🙋 Asked for approval')
+    expect(historyLine({ kind: 'approved', child_name: 'Ann' })).toBe('👍 Approved · Ann')
+    expect(historyLine({ kind: 'approved', child_name: null })).toBe('👍 Approved')
+    expect(historyLine({ kind: 'declined', child_name: 'Ann' })).toBe('👎 Not this time · Ann')
+    expect(historyLine({ kind: 'declined', child_name: null })).toBe('👎 Not this time')
+    expect(historyLine({ kind: 'turn_passed', child_name: 'Ben' })).toBe('🔁 Turn passed to Ben')
+    expect(historyLine({ kind: 'turn_passed', child_name: null })).toBe('🔁 Turn passed')
+  })
+
+  it('has a fixed line for changes that are not about a kid', () => {
+    expect(historyLine({ kind: 'created', child_name: null })).toBe('🆕 Created')
+    expect(historyLine({ kind: 'edited', child_name: null })).toBe('✏️ Edited')
+    expect(historyLine({ kind: 'reset', child_name: null })).toBe('♻️ Reset')
   })
 })

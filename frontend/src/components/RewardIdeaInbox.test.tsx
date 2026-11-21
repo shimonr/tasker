@@ -17,7 +17,7 @@ describe('RewardIdeaInbox', () => {
   it('lists each idea with the kid, emoji, name and cost, and lets a parent add it to the shop or decline it', async () => {
     const onDecide = vi.fn()
     render(<RewardIdeaInbox suggestions={ideas} onDecide={onDecide} />)
-    expect(screen.getByRole('button', { name: /🎁 Reward ideas from your kids \(2\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '💡 Reward ideas from kids 2' })).toBeInTheDocument()
     const [first, second] = screen.getAllByRole('listitem')
     expect(first).toHaveTextContent('🍦Ice creamMia suggests it · ⭐ 2 stars')
     expect(second).toHaveTextContent('🎁Movie nightA kid suggests it · ⭐ 1 star')

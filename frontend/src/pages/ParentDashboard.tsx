@@ -35,17 +35,16 @@ import CollapsibleSection from '../components/CollapsibleSection'
 import FamilyPanel from '../components/FamilyPanel'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
-import NotificationToggle from '../components/NotificationToggle'
-import RedemptionList from '../components/RedemptionList'
-import RewardIdeaInbox from '../components/RewardIdeaInbox'
+import NotificationCenter from '../components/NotificationCenter'
 import RewardsManager from '../components/RewardsManager'
 import SuggestionInbox from '../components/SuggestionInbox'
-import TaskCard, { StatusPill } from '../components/TaskCard'
+import TaskCard from '../components/TaskCard'
 import TaskForm from '../components/TaskForm'
+import TaskHistory from '../components/TaskHistory'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
 import WeekChart from '../components/WeekChart'
-import { avatarFor, nameFor, pendingApprovals, ticketsFor, TICKET_STATUS, TICKET_STATUSES, userName, type PendingApproval, type Ticket, type TicketStatus } from '../lib/tasks'
+import { avatarFor, pendingApprovals, ticketsFor, TICKET_STATUS, TICKET_STATUSES, userName, type PendingApproval, type Ticket, type TicketStatus } from '../lib/tasks'
 
 interface ParentDashboardProps {
   user: User
@@ -120,6 +119,8 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Task | null>(null)
   const [log, setLog] = useState<{ task: Task; entries: StatusLog[] } | null>(null)
+  /** The mission the week chart opened: it scrolls into view and flashes for two seconds. `n` changes on every tap. */
+  const [flash, setFlash] = useState<{ taskId: number; n: number } | null>(null)
   const [deleting, setDeleting] = useState<Task | null>(null)
   const formRef = useRef<HTMLDivElement>(null)
   const missionsRef = useRef<HTMLDivElement>(null)
@@ -157,6 +158,12 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
   useEffect(() => {
     if (formOpen) formRef.current!.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [formOpen, editing])
+
+  useEffect(() => {
+    if (!flash) return
+    const timer = setTimeout(() => setFlash(null), 2000)
+    return () => clearTimeout(timer)
+  }, [flash])
 
   const closeForm = () => {
     setFormOpen(false)
@@ -197,8 +204,6 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
       approve ? 'Added to the shop! 🎁' : 'Reward idea declined. Maybe next time!',
     )
 
-  const changedBy = (userId: number) => (userId === user.id ? userName(user) : nameFor(userId, kids))
-
   // Tickets are per kid, so the counters and the list both count kids' statuses, not missions.
   const allTickets = tasks.flatMap((task) => ticketsFor(task, kids))
   const countFor = (status: StatusFilter) => (status === 'all' ? (stats?.total_tasks ?? 0) : allTickets.filter((t) => t.status === status).length)
@@ -213,6 +218,14 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
   const showStatus = (status: StatusFilter) => {
     setStatusFilter(status)
     missionsRef.current!.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  /** From the week chart: show every mission, open the missions list and flash that mission's card. */
+  const showMission = (taskId: number) => {
+    setStatusFilter('all')
+    setKindFilter('all')
+    setKidFilter('all')
+    setFlash((current) => ({ taskId, n: (current?.n ?? 0) + 1 }))
   }
 
   return (
@@ -263,10 +276,9 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
         </CollapsibleSection>
       </section>
 
-      <NotificationToggle onNotify={notify} />
+      <NotificationCenter user={user} members={family?.members ?? []} />
       <Approvals items={pendingApprovals(tasks, kids)} onDecide={decide} />
       <SuggestionInbox suggestions={suggestions} onDecide={decideSuggestion} />
-      <RewardIdeaInbox suggestions={rewardIdeas} onDecide={decideRewardIdea} />
 
       <div className="mb-6">
         {family && <FamilyPanel family={family} currentUserId={user.id} run={refreshAfter} onNotify={notify} onAddKid={() => setAddingKid(true)} />}
@@ -274,10 +286,10 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
 
       <AllowanceCard kids={kids} allowances={allowances} run={refreshAfter} />
 
-      <WeekChart version={version} />
+      <WeekChart version={version} onOpenMission={showMission} />
 
       <div ref={missionsRef} className="mb-6 scroll-mt-24">
-        <CollapsibleSection id="parent-missions" title="🎯 Missions" className="card border-grape-100">
+        <CollapsibleSection id="parent-missions" title="🎯 Missions" className="card border-grape-100" reveal={flash?.n}>
           <div ref={formRef} className="mb-6 scroll-mt-24">
             {formOpen ? (
               <section className="card border-bubble-200">
@@ -320,6 +332,7 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
                 kids={kids}
                 tickets={shownTickets(task)}
                 onDecide={decide}
+                flash={flash?.taskId === task.id ? flash.n : undefined}
                 onStatusChange={(taskId, status: TaskStatus) => refreshAfter(() => updateTaskStatus(taskId, status))}
                 onOccurrenceStatusChange={(occurrenceId, status) => refreshAfter(() => updateOccurrenceStatus(occurrenceId, status))}
                 onAdvance={(taskId) => refreshAfter(() => advanceTask(taskId), 'Passed to the next kid! 🔄')}
@@ -335,16 +348,15 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
         </CollapsibleSection>
       </div>
 
-      <section className="mt-10 grid gap-6 lg:grid-cols-2">
+      <section className="mt-10">
         <CollapsibleSection id="parent-shop" title="🎁 Rewards" className="card border-sunny-200">
           <p className="mb-4 text-grape-700">Kids spend their stars on these. Spent stars are never taken back.</p>
-          <RewardsManager rewards={rewards} run={refreshAfter} />
-        </CollapsibleSection>
-        <CollapsibleSection id="parent-rewards" title="🛎️ Reward requests" className="card border-bubble-200">
-          <p className="mb-4 text-grape-700">When a kid asks for a reward, hand it over here and tap Fulfill.</p>
-          <RedemptionList
+          <RewardsManager
+            rewards={rewards}
+            suggestions={rewardIdeas}
             redemptions={redemptions}
-            emptyText="No requests yet. They show up here when a kid spends stars."
+            run={refreshAfter}
+            onDecideIdea={decideRewardIdea}
             onFulfill={(id) => refreshAfter(() => fulfillRedemption(id), 'Handed over! 🎁')}
           />
         </CollapsibleSection>
@@ -357,17 +369,8 @@ export default function ParentDashboard({ user, onLogout }: ParentDashboardProps
       )}
 
       {log && (
-        <Modal title={log.task.title} subtitle="Status history" onClose={() => setLog(null)}>
-          <ul className="space-y-2">
-            {log.entries.map((entry) => (
-              <li key={entry.id} className="rounded-2xl bg-grape-50 px-4 py-3">
-                <p className="text-sm text-grape-400">{new Date(entry.changed_at).toLocaleString()}</p>
-                <p className="mt-1 flex flex-wrap items-center gap-2 text-grape-900">
-                  <strong>{changedBy(entry.changed_by)}</strong> <StatusPill status={entry.previous_status} /> ➜ <StatusPill status={entry.new_status} />
-                </p>
-              </li>
-            ))}
-          </ul>
+        <Modal title={log.task.title} subtitle="History" onClose={() => setLog(null)}>
+          <TaskHistory entries={log.entries} />
         </Modal>
       )}
 

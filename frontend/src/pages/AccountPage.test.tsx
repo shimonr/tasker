@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { changePassword, fetchHealth, removePhoto, updateProfile, uploadPhoto } from '../api'
@@ -14,7 +14,7 @@ vi.mock('../api', () => ({
   removePhoto: vi.fn(),
   fetchHealth: vi.fn().mockRejectedValue(new Error('offline')),
 }))
-vi.mock('../lib/photo', () => ({ resizePhoto: vi.fn() }))
+vi.mock('../lib/photo', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/photo')>()), resizePhoto: vi.fn() }))
 
 const renderPage = (user: User) => {
   const handlers = { onLogout: vi.fn(), onUserChange: vi.fn(), onNewToken: vi.fn() }
@@ -145,10 +145,25 @@ describe('AccountPage', () => {
   it('resizes a picked photo, saves it and updates the signed-in user', async () => {
     const { onUserChange } = renderPage(parent)
     await userEvent.upload(screen.getByLabelText('🖼️ Upload a photo'), picture)
-    expect(resizePhoto).toHaveBeenCalledWith(picture)
+    expect(resizePhoto).toHaveBeenCalledWith(expect.any(Blob))
     expect(uploadPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,RESIZED')
     expect(onUserChange).toHaveBeenCalledWith(expect.objectContaining({ avatar_photo: 'data:image/jpeg;base64,RESIZED' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Photo saved! 📸')
+  })
+
+  it('reads the picked picture before clearing the picker, so a file from disk is not lost', async () => {
+    let sizeWhileResizing: number | undefined
+    let pickerWhileResizing: string | undefined
+    vi.mocked(resizePhoto).mockImplementationOnce(async (picture) => {
+      sizeWhileResizing = picture.size
+      pickerWhileResizing = (screen.getByLabelText('🖼️ Upload a photo') as HTMLInputElement).value
+      return 'data:image/jpeg;base64,RESIZED'
+    })
+    renderPage(parent)
+    await userEvent.upload(screen.getByLabelText('🖼️ Upload a photo'), picture)
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,RESIZED'))
+    expect(sizeWhileResizing).toBe(picture.size)
+    expect(pickerWhileResizing).toBe('')
   })
 
   it('takes a photo with the camera the same way', async () => {
@@ -161,7 +176,7 @@ describe('AccountPage', () => {
   it('tells me when the file is not a picture, and sends nothing', async () => {
     const { onUserChange } = renderPage(parent)
     fireEvent.change(screen.getByLabelText('🖼️ Upload a photo'), { target: { files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })] } })
-    expect(await screen.findByRole('alert')).toHaveTextContent("That's not a picture. Pick a JPEG, PNG or WebP photo.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("That's not a picture. Pick a JPEG, PNG, WebP or HEIC photo.")
     expect(resizePhoto).not.toHaveBeenCalled()
     expect(uploadPhoto).not.toHaveBeenCalled()
     expect(onUserChange).not.toHaveBeenCalled()
@@ -206,5 +221,93 @@ describe('AccountPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '🗑️ Remove photo' }))
     expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the server.")
     expect(onUserChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('AccountPage: taking a photo with the camera', () => {
+  const track = { stop: vi.fn() }
+  const stream = { getTracks: () => [track] } as unknown as MediaStream
+  const originalToBlob = HTMLCanvasElement.prototype.toBlob
+  const getUserMedia = vi.fn()
+
+  /** A desktop with a webcam (fine pointer) or a phone (coarse pointer). */
+  const device = (coarse: boolean) => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: coarse }))
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+  }
+  const openCamera = async () => {
+    await userEvent.click(screen.getByRole('button', { name: '📷 Take a photo' }))
+    return screen.findByRole('dialog', { name: '📸 Take a photo' })
+  }
+
+  beforeEach(() => {
+    track.stop.mockReset()
+    getUserMedia.mockReset().mockResolvedValue(stream)
+    HTMLCanvasElement.prototype.toBlob = vi.fn((callback: BlobCallback) => callback(new Blob(['jpeg'], { type: 'image/jpeg' })))
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
+    vi.mocked(resizePhoto).mockResolvedValue('data:image/jpeg;base64,RESIZED')
+    vi.mocked(uploadPhoto).mockImplementation(async (dataUrl) => ({ ...parent, avatar_photo: dataUrl }))
+  })
+
+  afterEach(() => {
+    HTMLCanvasElement.prototype.toBlob = originalToBlob
+    vi.unstubAllGlobals()
+    Reflect.deleteProperty(navigator, 'mediaDevices')
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the phone camera picker on a touch screen', async () => {
+    device(true)
+    const { onUserChange } = renderPage(parent)
+    expect(screen.queryByRole('button', { name: '📷 Take a photo' })).not.toBeInTheDocument()
+    await userEvent.upload(screen.getByLabelText('📷 Take a photo'), picture)
+    expect(screen.getByLabelText('📷 Take a photo')).toHaveAttribute('capture', 'user')
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(uploadPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,RESIZED')
+    expect(onUserChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a live camera preview on a desktop with a webcam, not the file picker', async () => {
+    device(false)
+    renderPage(parent)
+    expect(document.querySelector('input[capture]')).toBeNull()
+    await openCamera()
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: 'user' } })
+    expect(await screen.findByRole('button', { name: '📸 Snap' })).toBeEnabled()
+  })
+
+  it('snaps a photo from the webcam and saves it the same way as a picked one', async () => {
+    device(false)
+    const { onUserChange } = renderPage(parent)
+    await openCamera()
+    await userEvent.click(await screen.findByRole('button', { name: '📸 Snap' }))
+    expect(resizePhoto).toHaveBeenCalledWith(expect.objectContaining({ name: 'selfie.jpg', type: 'image/jpeg' }))
+    expect(uploadPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,RESIZED')
+    expect(onUserChange).toHaveBeenCalledWith(expect.objectContaining({ avatar_photo: 'data:image/jpeg;base64,RESIZED' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Photo saved! 📸')
+    expect(screen.queryByRole('dialog', { name: '📸 Take a photo' })).not.toBeInTheDocument()
+    expect(track.stop).toHaveBeenCalled()
+  })
+
+  it('closes the camera without a photo when Cancel is tapped', async () => {
+    device(false)
+    renderPage(parent)
+    await openCamera()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: '📸 Take a photo' })).not.toBeInTheDocument()
+    expect(uploadPhoto).not.toHaveBeenCalled()
+  })
+
+  it('says so when the camera is denied, and offers an upload instead', async () => {
+    device(false)
+    getUserMedia.mockRejectedValue(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }))
+    const { onUserChange } = renderPage(parent)
+    await openCamera()
+    const dialog = await screen.findByRole('dialog', { name: '📸 Take a photo' })
+    expect(within(dialog).getByText(/We couldn't use your camera/)).toBeInTheDocument()
+    await userEvent.upload(within(dialog).getByLabelText('🖼️ Upload a photo'), picture)
+    expect(uploadPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,RESIZED')
+    expect(onUserChange).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: '📸 Take a photo' })).not.toBeInTheDocument()
   })
 })

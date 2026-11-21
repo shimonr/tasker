@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { completeOccurrence, completeTask, fetchChildAllowance, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
+import { completeOccurrence, completeTask, fetchChildAllowance, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchNotifications, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
 import ChildDashboard from './ChildDashboard'
 import { allowance, assignment, childStats, coinChange, mia, occurrence, recurringTask, redemption, reward, task } from '../test/fixtures'
 
@@ -18,6 +18,7 @@ vi.mock('../api', () => ({
   suggestReward: vi.fn(),
   updateProfile: vi.fn(),
   fetchPushConfig: vi.fn(),
+  fetchNotifications: vi.fn(),
   subscribePush: vi.fn(),
   unsubscribePush: vi.fn(),
   fetchHealth: vi.fn().mockRejectedValue(new Error('offline')),
@@ -43,6 +44,7 @@ describe('ChildDashboard', () => {
     vi.mocked(redeemReward).mockResolvedValue(redemption())
     vi.mocked(updateProfile).mockResolvedValue({ ...mia, full_name: 'Mia Star', avatar: '🦄', color: '#123456' })
     vi.mocked(fetchPushConfig).mockResolvedValue({ public_key: null })
+    vi.mocked(fetchNotifications).mockResolvedValue([])
   })
 
   it('greets the kid with their balance, stats and open tasks first', async () => {
@@ -406,6 +408,77 @@ describe('ChildDashboard', () => {
       const popup = await screen.findByRole('dialog', { name: '🏅 New badge: On a roll!' })
       expect(popup.querySelector('[data-motion="static"]')).toBeInTheDocument()
       expect(within(popup).queryByTestId('confetti')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('allowance unlocked', () => {
+    const unearned = allowance({ earned: false, coins: 12 })
+    const earned = allowance({ earned: true, coins: 21 })
+
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }))
+    })
+
+    afterEach(() => vi.unstubAllGlobals())
+
+    /** Completes the one-time mission, which reloads the dashboard and so looks at the allowance again. */
+    const reloadFromMission = async () => {
+      const oneTime = await screen.findByRole('region', { name: /One-time missions/ })
+      await userEvent.click(within(oneTime).getByRole('button', { name: '✅ I did it!' }))
+      expect(await screen.findByRole('status')).toHaveTextContent('Awesome job!')
+    }
+
+    it('does not celebrate an allowance that is already earned on the first visit, and remembers it', async () => {
+      vi.mocked(fetchChildAllowance).mockResolvedValue(earned)
+      renderDashboard()
+      expect(await screen.findByText('Hi Mia! 👋')).toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(localStorage.getItem('allowance-earned:2:2026-11-16')).toBe('earned')
+    })
+
+    it('celebrates the moment the allowance turns earned, once for the period', async () => {
+      vi.mocked(fetchChildAllowance).mockResolvedValueOnce(unearned).mockResolvedValue(earned)
+      renderDashboard()
+      await reloadFromMission()
+      const popup = await screen.findByRole('dialog', { name: '🎉 Allowance unlocked! 🪙' })
+      expect(within(popup).getByText('🪙')).toBeInTheDocument()
+      expect(within(popup).getByText('You reached your goal of 20 gold coins')).toBeInTheDocument()
+      expect(within(popup).getByTestId('confetti')).toBeInTheDocument()
+      await userEvent.click(within(popup).getByRole('button', { name: 'Yay! 🎉' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      await reloadFromMission()
+      expect(fetchChildAllowance).toHaveBeenCalledTimes(3)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+
+    it('still celebrates, without a number, when the period has no target', async () => {
+      vi.mocked(fetchChildAllowance).mockResolvedValueOnce(unearned).mockResolvedValue(allowance({ earned: true, target: null, coins: 21 }))
+      renderDashboard()
+      await reloadFromMission()
+      const popup = await screen.findByRole('dialog', { name: '🎉 Allowance unlocked! 🪙' })
+      expect(within(popup).getByText('You reached your goal!')).toBeInTheDocument()
+    })
+
+    it('waits for a badge pop-up to be closed before the allowance one', async () => {
+      const streak = { key: 'streak_3', title: 'On a roll', emoji: '🔥', earned: true }
+      vi.mocked(fetchChildStats).mockResolvedValueOnce(childStats({ badges: [] })).mockResolvedValue(childStats({ badges: [streak] }))
+      vi.mocked(fetchChildAllowance).mockResolvedValueOnce(unearned).mockResolvedValue(earned)
+      renderDashboard()
+      await reloadFromMission()
+      const badge = await screen.findByRole('dialog', { name: '🏅 New badge: On a roll!' })
+      expect(screen.queryByRole('dialog', { name: '🎉 Allowance unlocked! 🪙' })).not.toBeInTheDocument()
+      await userEvent.click(within(badge).getByRole('button', { name: 'Yay! 🎉' }))
+      expect(await screen.findByRole('dialog', { name: '🎉 Allowance unlocked! 🪙' })).toBeInTheDocument()
+    })
+
+    it('stores the period without a pop-up when celebrations are switched off', async () => {
+      localStorage.setItem('celebrations', 'false')
+      vi.mocked(fetchChildAllowance).mockResolvedValueOnce(unearned).mockResolvedValue(earned)
+      renderDashboard()
+      await reloadFromMission()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(localStorage.getItem('allowance-earned:2:2026-11-16')).toBe('earned')
     })
   })
 })

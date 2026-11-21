@@ -23,16 +23,23 @@ export default function RedemptionList({ redemptions, emptyText, onFulfill }: Re
             <p className="text-sm text-grape-700">
               {onFulfill && `${redemption.child_name} · `}⭐ {redemption.cost} · {formatDate(redemption.created_at)}
             </p>
+            {/* A kid sees a small status pill under the details, so the name, cost and date keep the ticket's width. */}
+            {!onFulfill && (
+              <span
+                className={`chip mt-1.5 whitespace-nowrap px-2.5 py-0.5 text-xs ${redemption.status === 'fulfilled' ? 'bg-leaf-100 text-leaf-600' : 'bg-sunny-100 text-sunny-500'}`}
+              >
+                {redemption.status === 'fulfilled' ? '🎉 Got it!' : '⏳ Waiting for a grown-up'}
+              </span>
+            )}
           </div>
-          {redemption.status === 'fulfilled' ? (
-            <span className="chip bg-leaf-100 text-leaf-600">{onFulfill ? '🎉 Handed over' : '🎉 Got it!'}</span>
-          ) : onFulfill ? (
-            <button type="button" className="btn-success btn-sm" onClick={() => onFulfill(redemption.id)}>
-              ✅ Fulfill
-            </button>
-          ) : (
-            <span className="chip bg-sunny-100 text-sunny-500">⏳ Waiting for a grown-up</span>
-          )}
+          {onFulfill &&
+            (redemption.status === 'fulfilled' ? (
+              <span className="chip bg-leaf-100 text-leaf-600">🎉 Handed over</span>
+            ) : (
+              <button type="button" className="btn-success btn-sm" onClick={() => onFulfill(redemption.id)}>
+                ✅ Fulfill
+              </button>
+            ))}
         </li>
       ))}
     </ul>

@@ -1,19 +1,30 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { createReward, deleteReward, fetchRewardBank, updateReward } from '../api'
-import type { Reward, RewardIdea } from '../types'
+import type { Redemption, Reward, RewardIdea, RewardSuggestion } from '../types'
 import EmojiPicker from './EmojiPicker'
 import Modal from './Modal'
 import FormField from './FormField'
+import RedemptionList from './RedemptionList'
+import RewardIdeaInbox from './RewardIdeaInbox'
 
 interface RewardsManagerProps {
   rewards: Reward[]
+  /** Treats kids asked for that a grown-up still has to add to the shop or decline. */
+  suggestions: RewardSuggestion[]
+  /** Rewards kids asked for, newest first. */
+  redemptions: Redemption[]
   run: (action: () => Promise<unknown>, success?: string) => Promise<boolean>
+  onDecideIdea: (idea: RewardSuggestion, approve: boolean) => void
+  onFulfill: (redemptionId: number) => void
 }
 
 const BLANK = { name: '', emoji: '', cost: '10' }
 
-/** Create, edit, pause and remove the treats kids can buy with stars. */
-export default function RewardsManager({ rewards, run }: RewardsManagerProps) {
+/**
+ * The reward segment: the shop (create, edit, pause and remove the treats kids can buy with stars), the reward ideas kids
+ * sent in, and the requests waiting for a grown-up to hand a reward over.
+ */
+export default function RewardsManager({ rewards, suggestions, redemptions, run, onDecideIdea, onFulfill }: RewardsManagerProps) {
   const [draft, setDraft] = useState(BLANK)
   const [editing, setEditing] = useState<Reward | null>(null)
   const [edit, setEdit] = useState(BLANK)
@@ -99,15 +110,17 @@ export default function RewardsManager({ rewards, run }: RewardsManagerProps) {
                     ⭐ {reward.cost} stars{!reward.active && ' · Paused'}
                   </p>
                 </div>
-                <button type="button" className="btn-ghost btn-sm" aria-label={`Edit ${reward.name}`} onClick={() => startEdit(reward)}>
-                  ✏️ Edit
-                </button>
-                <button type="button" className="btn-sunny btn-sm" onClick={() => toggle(reward)}>
-                  {reward.active ? '⏸️ Pause' : '▶️ Activate'}
-                </button>
-                <button type="button" className="btn-ghost btn-sm text-rose-500" aria-label={`Delete ${reward.name}`} onClick={() => setDeleting(reward)}>
-                  🗑️
-                </button>
+                <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                  <button type="button" className="btn-ghost btn-sm" aria-label={`Edit ${reward.name}`} onClick={() => startEdit(reward)}>
+                    ✏️ Edit
+                  </button>
+                  <button type="button" className="btn-sunny btn-sm" onClick={() => toggle(reward)}>
+                    {reward.active ? '⏸️ Pause' : '▶️ Activate'}
+                  </button>
+                  <button type="button" className="btn-ghost btn-sm text-rose-500" aria-label={`Delete ${reward.name}`} onClick={() => setDeleting(reward)}>
+                    🗑️
+                  </button>
+                </div>
               </li>
             ),
           )}
@@ -149,6 +162,16 @@ export default function RewardsManager({ rewards, run }: RewardsManagerProps) {
           🎁 Add reward
         </button>
       </form>
+
+      <RewardIdeaInbox suggestions={suggestions} onDecide={onDecideIdea} />
+
+      <section aria-labelledby="reward-requests-heading" className="rounded-3xl bg-bubble-50 p-4">
+        <h3 id="reward-requests-heading" className="mb-1 text-xl text-grape-900">
+          🙋 Requests
+        </h3>
+        <p className="mb-3 text-grape-700">When a kid asks for a reward, hand it over here and tap Fulfill.</p>
+        <RedemptionList redemptions={redemptions} emptyText="No requests yet. They show up here when a kid spends stars." onFulfill={onFulfill} />
+      </section>
 
       {deleting && (
         <Modal title={`Remove “${deleting.name}”?`} subtitle="Are you sure?" onClose={() => setDeleting(null)}>

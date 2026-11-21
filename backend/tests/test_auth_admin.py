@@ -235,7 +235,7 @@ def test_deleting_users_removes_their_tasks_and_history(client, db, admin_h, fam
 
     assert client.delete(f"/api/admin/users/{family['parent']}", headers=admin_h).status_code == 200
     assert db.query(models.Task).count() == 0
-    assert db.query(models.TaskStatusLog).count() == 0
+    assert db.query(models.TaskEvent).count() == 0
 
 
 @pytest.mark.parametrize(

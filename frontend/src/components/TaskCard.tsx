@@ -1,6 +1,20 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Recurrence, Task, TaskStatus, User } from '../types'
-import { PRIORITY, RECURRENCE, STATUS, STATUSES, TASK_TYPE, TICKET_STATUS, currentOccurrence, dueHint, formatDate, nameFor, type PendingApproval, type Ticket } from '../lib/tasks'
+import {
+  PRIORITY,
+  RECURRENCE,
+  STATUS,
+  STATUSES,
+  TASK_TYPE,
+  TICKET_STATUS,
+  currentOccurrence,
+  dueHint,
+  formatDate,
+  nameFor,
+  turnsFor,
+  type PendingApproval,
+  type Ticket,
+} from '../lib/tasks'
 
 interface ParentProps {
   viewer: 'parent'
@@ -14,6 +28,8 @@ interface ParentProps {
   /** This mission's tickets for the kids the parent is looking at: one per kid, each with that kid's own status. */
   tickets: Ticket[]
   onDecide: (item: PendingApproval, approve: boolean) => void
+  /** Set to a new value to scroll to this card and flash it. Undefined while it is not flashing. */
+  flash?: number
 }
 
 interface ChildProps {
@@ -35,10 +51,25 @@ export function StatusPill({ status }: { status: TaskStatus }) {
   )
 }
 
-function StatusSelect({ value, label, onChange, className = 'w-auto' }: { value: TaskStatus; label: string; onChange: (status: TaskStatus) => void; className?: string }) {
+/** A turn-taking mission is never done, so its status choices leave "Done!" out. */
+const TURN_STATUSES = STATUSES.filter((status) => status !== 'completed')
+
+function StatusSelect({
+  value,
+  label,
+  onChange,
+  className = 'w-auto',
+  options = STATUSES,
+}: {
+  value: TaskStatus
+  label: string
+  onChange: (status: TaskStatus) => void
+  className?: string
+  options?: TaskStatus[]
+}) {
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as TaskStatus)} className={`input py-2 text-sm font-semibold ${className}`}>
-      {STATUSES.map((status) => (
+      {options.map((status) => (
         <option key={status} value={status}>
           {STATUS[status].emoji} {STATUS[status].label}
         </option>
@@ -50,12 +81,17 @@ function StatusSelect({ value, label, onChange, className = 'w-auto' }: { value:
 export default function TaskCard(props: TaskCardProps) {
   const { task } = props
   const [showHistory, setShowHistory] = useState(false)
+  const cardRef = useRef<HTMLElement>(null)
+  const flash = props.viewer === 'parent' ? props.flash : undefined
+  useEffect(() => {
+    if (flash !== undefined) cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [flash])
   const type = TASK_TYPE[task.task_type]
   const recurring = task.task_type === 'recurring'
   const rotating = task.task_type === 'rotating'
   const recurrence = RECURRENCE[task.recurrence as Recurrence]
   const current = currentOccurrence(task)
-  const active = task.assignments.find((a) => a.is_active && !a.completed)
+  const turns = turnsFor(task)
   const priority = PRIORITY[task.priority ?? '']
   // Tasks saved before stars existed show the stars their priority used to give.
   const stars = task.stars ?? priority?.stars
@@ -66,13 +102,20 @@ export default function TaskCard(props: TaskCardProps) {
   const hint = props.viewer === 'child' && task.due_date && !recurring && status !== 'completed' ? dueHint(task.due_date) : null
 
   return (
-    <article className={`card flex flex-col gap-4 ${type.border}`}>
+    <article id={`task-${task.id}`} ref={cardRef} className={`card scroll-mt-24 flex flex-col gap-4 ${type.border} ${flash !== undefined ? 'mission-flash' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <span className={`chip ${type.chip}`}>
             <span aria-hidden="true">{type.emoji}</span> {recurring ? recurrence.label : type.label}
           </span>
-          <h3 className="mt-2 break-words text-xl text-grape-900 sm:text-2xl">{task.title}</h3>
+          <div className="mt-2 flex items-start gap-2">
+            <h3 className="min-w-0 break-words text-xl text-grape-900 sm:text-2xl">{task.title}</h3>
+            {props.viewer === 'parent' && (
+              <button type="button" className="btn-ghost btn-sm shrink-0 px-3" aria-label={`Show history of ${task.title}`} onClick={() => props.onShowLog(task)}>
+                <span aria-hidden="true">📜</span>
+              </button>
+            )}
+          </div>
         </div>
         {props.viewer === 'child' && <StatusPill status={status} />}
       </div>
@@ -99,7 +142,7 @@ export default function TaskCard(props: TaskCardProps) {
             {task.assignments.length === 0
               ? 'Nobody yet'
               : task.assignments
-                  .map((a) => `${rotating && a.is_active ? '👉 ' : ''}${nameFor(a.child_id, props.kids)}${a.completed ? ' ✅' : ''}`)
+                  .map((a) => `${rotating && a.is_active ? '👉 ' : ''}${nameFor(a.child_id, props.kids)}${a.completed && !rotating ? ' ✅' : ''}`)
                   .join(', ')}
           </span>
         )}
@@ -111,9 +154,9 @@ export default function TaskCard(props: TaskCardProps) {
             ? myTurn
               ? '🙌 Your turn!'
               : '⏳ Not your turn yet'
-            : active
-              ? `🔄 ${nameFor(active.child_id, props.kids)}'s turn`
-              : '🏁 Everyone had a turn'}
+            : turns.now
+              ? `🔁 Now: ${nameFor(turns.now.child_id, props.kids)}${turns.next ? ` · next: ${nameFor(turns.next.child_id, props.kids)}` : ''}`
+              : '🔁 Nobody has the turn right now'}
         </p>
       )}
 
@@ -217,13 +260,16 @@ export default function TaskCard(props: TaskCardProps) {
       {props.viewer === 'parent' && (
         <div className="flex flex-wrap items-center gap-2 border-t-2 border-dashed border-grape-100 pt-4">
           {!recurring && (
-            <StatusSelect value={task.status} label="Task status" className="w-full sm:w-auto" onChange={(s) => props.onStatusChange(task.id, s)} />
+            <StatusSelect
+              value={rotating && task.status === 'completed' ? 'pending' : task.status}
+              label="Task status"
+              className="w-full sm:w-auto"
+              options={rotating ? TURN_STATUSES : STATUSES}
+              onChange={(s) => props.onStatusChange(task.id, s)}
+            />
           )}
           <button type="button" className="btn-ghost btn-sm" onClick={() => props.onEdit(task)}>
             ✏️ Edit
-          </button>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => props.onShowLog(task)}>
-            📜 Log
           </button>
           {rotating && (
             <button type="button" className="btn-sunny btn-sm" onClick={() => props.onAdvance(task.id)}>

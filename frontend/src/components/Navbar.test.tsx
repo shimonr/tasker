@@ -1,8 +1,14 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { mia } from '../test/fixtures'
 
 const health = vi.hoisted(() => ({ fetch: vi.fn() }))
-vi.mock('../api', () => ({ fetchHealth: health.fetch }))
+// The settings dialog asks for these when it opens; offline here, so it shows its fallbacks.
+vi.mock('../api', () => ({
+  fetchHealth: health.fetch,
+  fetchPushConfig: vi.fn().mockRejectedValue(new Error('offline')),
+  fetchNotificationSettings: vi.fn().mockRejectedValue(new Error('offline')),
+}))
 
 /** The Navbar keeps the health answer for the whole page load, so each test gets a fresh copy of the module. */
 async function renderNavbar() {
@@ -51,5 +57,15 @@ describe('Navbar environment and version chip', () => {
     expect(health.fetch).toHaveBeenCalledTimes(1)
     expect(screen.queryByText(/v0\.8\.0/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument()
+  })
+
+  it('opens the settings from the top bar and closes them again', async () => {
+    health.fetch.mockRejectedValue(new Error('offline'))
+    await renderNavbar()
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    expect(within(dialog).getByRole('switch', { name: /Celebrations/ })).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

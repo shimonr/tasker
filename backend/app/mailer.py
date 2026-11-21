@@ -179,3 +179,42 @@ def send_reminder(email: str, name: Optional[str], task_title: str) -> bool:
         f"{app_base_url()}/child",
         "reminder",
     )
+
+
+def send_reward_request(email: str, name: Optional[str], child_name: str, reward_name: str) -> bool:
+    return send_email(
+        email,
+        name,
+        f"{child_name} wants {reward_name} 🎁",
+        "Someone wants a reward!",
+        [f"{child_name} spent stars on “{reward_name}”. Get it ready when you can."],
+        "Open the dashboard",
+        f"{app_base_url()}/parent",
+        "reward-request",
+    )
+
+
+def send_allowance_earned(email: str, name: Optional[str], child_name: str, target: int, period: str) -> bool:
+    return send_email(
+        email,
+        name,
+        f"{child_name} reached the allowance goal 🏆",
+        "Allowance goal reached!",
+        [f"{child_name} has {target} gold coins this {period}, the goal you set."],
+        "View dashboard",
+        f"{app_base_url()}/parent",
+        "allowance-earned",
+    )
+
+
+def send_announcement(email: str, name: Optional[str], sender_name: str, title: str, message: str) -> bool:
+    return send_email(
+        email,
+        name,
+        f"{title} 📣",
+        title,
+        [f"A message from {sender_name}:", message],
+        "Open the app",
+        f"{app_base_url()}/parent",
+        "announcement",
+    )

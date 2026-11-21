@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Annotated, List, Literal, Optional
 
@@ -250,13 +250,16 @@ class TaskStatusUpdate(BaseModel):
     status: TaskStatus
 
 
-class TaskStatusLogRead(ORMModel):
+TaskEventKind = Literal["created", "completed", "approval_requested", "approved", "declined", "turn_passed", "reset", "edited"]
+
+
+class TaskEventRead(ORMModel):
     id: int
-    task_id: int
-    changed_by: int
-    previous_status: TaskStatus
-    new_status: TaskStatus
-    changed_at: UTCDateTime
+    at: UTCDateTime
+    kind: TaskEventKind
+    child_name: Optional[str] = None
+    occurrence_date: Optional[date] = None
+    note: Optional[str] = None
 
 
 class AssignmentRead(ORMModel):
@@ -480,3 +483,79 @@ class AllowanceRead(BaseModel):
     period_end: str
     earned: bool
     changes: List[CoinChangeRead]
+
+
+NotificationKind = Literal[
+    "mission_assigned",
+    "your_turn",
+    "mission_done",
+    "approval_request",
+    "approved",
+    "declined",
+    "mission_idea",
+    "reward_request",
+    "reward_idea",
+    "reward_decision",
+    "coin_change",
+    "allowance_earned",
+    "announcement",
+    "reply",
+]
+
+
+class NotificationRead(ORMModel):
+    id: int
+    kind: NotificationKind
+    title: str
+    body: str
+    created_at: UTCDateTime
+    from_name: Optional[str] = None
+    task_id: Optional[int] = None
+    reward_id: Optional[int] = None
+    archived: bool
+    can_reply: bool
+
+
+class ReplyIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    message: str = Field(min_length=1, max_length=500)
+
+
+class EmailNotificationSettings(BaseModel):
+    mission_done: bool
+    approval_requests: bool
+    reward_requests: bool
+    announcements: bool
+    allowance: bool
+
+
+class NotificationSettings(BaseModel):
+    email: EmailNotificationSettings
+
+
+AnnouncementAudience = Literal["all_kids", "all_parents", "specific"]
+
+
+class AnnouncementCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=80)
+    message: str = Field(min_length=1, max_length=1000)
+    audience: AnnouncementAudience
+    recipient_ids: List[int] = []
+
+    @model_validator(mode="after")
+    def specific_needs_recipients(self):
+        if self.audience == "specific" and not self.recipient_ids:
+            raise ValueError("Choose at least one recipient")
+        return self
+
+
+class AnnouncementRead(ORMModel):
+    id: int
+    title: str
+    message: str
+    audience: AnnouncementAudience
+    recipient_count: int
+    created_at: UTCDateTime

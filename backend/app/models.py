@@ -1,6 +1,6 @@
 import enum
 
-from sqlalchemy import Boolean, Column, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, Date, DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -76,6 +76,12 @@ class User(Base):
     allowance_period = Column(String(5), nullable=False, default="week")
     # A profile photo as a data URL (a small, resized JPEG, PNG or WebP). Null: the emoji avatar is used.
     avatar_photo = Column(Text, nullable=True)
+    # Parents' email preferences. Each one gates one kind of email; the in-app inbox is always on.
+    email_mission_done = Column(Boolean, nullable=False, default=True)
+    email_approval_requests = Column(Boolean, nullable=False, default=True)
+    email_reward_requests = Column(Boolean, nullable=False, default=True)
+    email_announcements = Column(Boolean, nullable=False, default=True)
+    email_allowance = Column(Boolean, nullable=False, default=True)
 
     @property
     def family_name(self):
@@ -104,7 +110,7 @@ class Task(Base):
 
     creator = relationship("User", back_populates="tasks_created")
     assignments = relationship("TaskAssignment", back_populates="task", cascade="all, delete-orphan")
-    status_logs = relationship("TaskStatusLog", back_populates="task", cascade="all, delete-orphan")
+    events = relationship("TaskEvent", back_populates="task", cascade="all, delete-orphan")
     occurrences = relationship(
         "TaskOccurrence",
         back_populates="task",
@@ -113,17 +119,25 @@ class Task(Base):
     )
 
 
-class TaskStatusLog(Base):
-    __tablename__ = "task_status_logs"
+class TaskEvent(Base):
+    """One line in a mission's history: a completion, an approval, a turn handoff, an edit, and so on."""
+
+    __tablename__ = "task_events"
 
     id = Column(Integer, primary_key=True, index=True)
-    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False)
-    changed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
-    previous_status = Column(Enum(TaskStatus), nullable=False)
-    new_status = Column(Enum(TaskStatus), nullable=False)
-    changed_at = Column(DateTime(timezone=True), server_default=func.now())
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)
+    child_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    occurrence_date = Column(Date, nullable=True)
+    note = Column(Text, nullable=True)
+    at = Column(DateTime(timezone=True), server_default=func.now())
 
-    task = relationship("Task", back_populates="status_logs")
+    task = relationship("Task", back_populates="events")
+    child = relationship("User")
+
+    @property
+    def child_name(self):
+        return self.child and (self.child.full_name or self.child.username or self.child.email)
 
 
 class TaskAssignment(Base):
@@ -287,3 +301,49 @@ class CoinChange(Base):
     @property
     def parent_name(self):
         return self.parent and (self.parent.full_name or self.parent.username)
+
+
+class Notification(Base):
+    """An item in someone's inbox. Kinds and statuses are plain strings checked by the schemas and crud code."""
+
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    recipient_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    kind = Column(String(20), nullable=False)
+    title = Column(String(120), nullable=False)
+    body = Column(String(1000), nullable=False)
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
+    reward_id = Column(Integer, ForeignKey("rewards.id", ondelete="SET NULL"), nullable=True)
+    # "active", "archived" or "dismissed" (dismissed ones are hidden for good).
+    status = Column(String(10), nullable=False, default="active")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    sender = relationship("User", foreign_keys=[sender_id])
+
+    @property
+    def from_name(self):
+        return self.sender.full_name if self.sender else None
+
+    @property
+    def can_reply(self):
+        return self.sender is not None
+
+    @property
+    def archived(self):
+        return self.status == "archived"
+
+
+class Announcement(Base):
+    """A message a parent sent to a group. Each recipient got their own notification."""
+
+    __tablename__ = "announcements"
+
+    id = Column(Integer, primary_key=True, index=True)
+    family_id = Column(Integer, ForeignKey("families.id"), nullable=False, index=True)
+    title = Column(String(80), nullable=False)
+    message = Column(String(1000), nullable=False)
+    audience = Column(String(12), nullable=False)
+    recipient_count = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

@@ -39,9 +39,27 @@ function loadImage(file: Blob) {
   })
 }
 
+const HEIC = /\.(heic|heif)$/i
+
+/** The picture formats the app takes. Desktop browsers often leave a HEIC file's type empty, so its name counts too. */
+export function isPicture(file: File) {
+  return file.type.startsWith('image/') || HEIC.test(file.name)
+}
+
+/** Most browsers cannot show HEIC, the default iPhone format, so it is converted to JPEG first. */
+async function browserPicture(file: File): Promise<Blob> {
+  if (!HEIC.test(file.name) && file.type !== 'image/heic' && file.type !== 'image/heif') return file
+  try {
+    const { default: convert } = await import('heic2any')
+    return ([] as Blob[]).concat(await convert({ blob: file, toType: 'image/jpeg', quality: 0.9 }))[0]
+  } catch {
+    throw new Error(UNREADABLE)
+  }
+}
+
 /** Crops a picture to a centred square of PHOTO_SIZE pixels and returns it as a JPEG data URL small enough for the server. */
-export async function resizePhoto(file: Blob): Promise<string> {
-  const image = await loadImage(file)
+export async function resizePhoto(file: File): Promise<string> {
+  const image = await loadImage(await browserPicture(file))
   const { sx, sy, side } = centreSquare(image.naturalWidth, image.naturalHeight)
   const canvas = document.createElement('canvas')
   canvas.width = PHOTO_SIZE

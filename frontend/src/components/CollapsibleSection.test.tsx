@@ -28,4 +28,30 @@ describe('CollapsibleSection', () => {
     )
     expect(screen.getByRole('button', { name: /Missions/ })).toHaveAttribute('aria-expanded', 'false')
   })
+
+  it('opens a minimized section when it is revealed, and remembers that', async () => {
+    localStorage.setItem('section-open:tasks', 'false')
+    const { rerender } = render(
+      <CollapsibleSection id="tasks" title="📋 Missions">
+        <p>Body text</p>
+      </CollapsibleSection>,
+    )
+    expect(screen.queryByText('Body text')).not.toBeInTheDocument()
+    rerender(
+      <CollapsibleSection id="tasks" title="📋 Missions" reveal={1}>
+        <p>Body text</p>
+      </CollapsibleSection>,
+    )
+    expect(screen.getByRole('button', { name: /Missions/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(localStorage.getItem('section-open:tasks')).toBe('true')
+
+    await userEvent.click(screen.getByRole('button', { name: /Missions/ }))
+    expect(screen.queryByText('Body text')).not.toBeInTheDocument()
+    rerender(
+      <CollapsibleSection id="tasks" title="📋 Missions" reveal={1}>
+        <p>Body text</p>
+      </CollapsibleSection>,
+    )
+    expect(screen.queryByText('Body text')).not.toBeInTheDocument()
+  })
 })

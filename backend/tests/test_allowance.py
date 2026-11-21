@@ -157,3 +157,81 @@ def test_allowance_inputs_are_validated(client, family):
     assert add_change(client, family, "good", 0).status_code == 422
     assert add_change(client, family, "good", 101).status_code == 422
     assert add_change(client, family, "good", 3, reason="   ").status_code == 422
+
+
+# ---------------------------------------------------------------- reaching the goal
+
+
+def goal_notes(client, headers):
+    return [n for n in client.get("/api/me/notifications", headers=headers).json() if n["kind"] == "allowance_earned"]
+
+
+def add_dad(client, db, family):
+    make_user(db, "dad", models.UserRole.parent, full_name="Dad", family_id=family["family_id"])
+    return login(client, "dad")
+
+
+def test_reaching_the_goal_tells_the_kid_and_every_parent_once(client, db, family):
+    dad = add_dad(client, db, family)
+    set_target(client, family, target=5)
+    complete_mission(client, family, 4)
+    assert goal_notes(client, family["kid_h"][0]) == []
+
+    complete_mission(client, family, 2)
+    for headers in (family["kid_h"][0], family["parent_h"], dad):
+        [note] = goal_notes(client, headers)
+        assert (note["title"], note["body"], note["from_name"]) == ("Allowance goal reached! 🏆", "Ann reached their goal of 5 coins this week.", None)
+
+    # Further coins this week do not repeat it, and neither does dipping under the goal and climbing back.
+    complete_mission(client, family, 1)
+    add_change(client, family, "bad", 10, "Oops")
+    assert len(goal_notes(client, family["kid_h"][0])) == 1
+    add_change(client, family, "good", 10, "Sorry")
+    assert len(goal_notes(client, family["kid_h"][0])) == 1
+    assert len(goal_notes(client, family["parent_h"])) == 1
+
+
+def test_a_new_period_can_tell_them_again(client, db, family):
+    set_target(client, family, target=3)
+    complete_mission(client, family, 4)
+    assert len(goal_notes(client, family["kid_h"][0])) == 1
+
+    db.query(models.Notification).filter(models.Notification.kind == "allowance_earned").update({"created_at": utcnow() - timedelta(days=40)})
+    db.commit()
+    add_change(client, family, "good", 1, "Extra")
+
+    assert len(goal_notes(client, family["kid_h"][0])) == 2
+
+
+def test_a_target_set_below_the_coins_tells_them_right_away_and_only_once(client, family):
+    complete_mission(client, family, 4)
+    set_target(client, family, target=5)
+    assert goal_notes(client, family["kid_h"][0]) == []
+
+    set_target(client, family, target=3)
+    assert len(goal_notes(client, family["kid_h"][0])) == 1
+    set_target(client, family, target=2)
+    assert len(goal_notes(client, family["kid_h"][0])) == 1
+
+
+def test_a_penalty_and_its_removal_do_not_tell_them_twice(client, family):
+    set_target(client, family, target=3)
+    complete_mission(client, family, 4)
+    penalty = add_change(client, family, "bad", 1, "Late").json()
+    assert client.get("/api/child/allowance", headers=family["kid_h"][0]).json()["earned"] is True
+
+    client.delete(f"/api/parent/coin-changes/{penalty['id']}", headers=family["parent_h"])
+
+    assert len(goal_notes(client, family["kid_h"][0])) == 1
+
+
+def test_parents_get_the_goal_email_only_when_their_setting_is_on(client, db, family, sent_emails):
+    dad = add_dad(client, db, family)
+    client.put("/api/me/notification-settings", json={"email": {"mission_done": True, "approval_requests": True, "reward_requests": True, "announcements": True, "allowance": False}}, headers=dad)
+    set_target(client, family, target=4)
+    sent_emails.clear()
+
+    complete_mission(client, family, 4)
+
+    assert [args for name, args in sent_emails if name == "send_allowance_earned"] == [("parent@example.com", "Mom", "Ann", 4, "week")]
+    assert len(goal_notes(client, dad)) == 1

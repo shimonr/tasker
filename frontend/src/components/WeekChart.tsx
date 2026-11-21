@@ -8,12 +8,14 @@ import { StatusPill } from './TaskCard'
 interface WeekChartProps {
   /** Bump to reload the current week, e.g. after approvals change the chart. */
   version: number
+  /** Tapping a mission in the week opens it in the mission list. */
+  onOpenMission: (taskId: number) => void
 }
 
 const DAY = { weekday: 'short', month: 'short', day: 'numeric' } as const
 
 /** Seven day columns for the week, one row per day when printed. Print CSS prints only this section as a week sheet. */
-export default function WeekChart({ version }: WeekChartProps) {
+export default function WeekChart({ version, onOpenMission }: WeekChartProps) {
   const [week, setWeek] = useState<WeekView | null>(null)
   const [start, setStart] = useState<string | undefined>(undefined)
   const [error, setError] = useState('')
@@ -80,15 +82,22 @@ export default function WeekChart({ version }: WeekChartProps) {
                       return (
                         <li
                           key={`${item.task_id}-${item.child_id}-${item.occurrence_id}`}
-                          className="rounded-xl bg-white p-2 text-sm shadow-chunky print:break-inside-avoid print:p-0 print:shadow-none"
+                          className="rounded-xl bg-white text-sm shadow-chunky print:break-inside-avoid print:shadow-none"
                         >
-                          <p className="break-words font-bold text-grape-900">{item.title}</p>
-                          <p className="text-grape-700">{item.child_name}</p>
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            <StatusPill status={item.status} />
-                            {item.awaiting_approval && <span className="chip bg-sunny-200 text-grape-900">⏳ Needs a yes</span>}
-                            {stars > 0 && <span className="chip bg-sunny-100 text-grape-900">{'⭐'.repeat(stars)}</span>}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenMission(item.task_id)}
+                            aria-label={`Open ${item.title} in missions`}
+                            className="block w-full rounded-xl p-2 text-left hover:bg-ocean-50 print:p-0"
+                          >
+                            <p className="break-words font-bold text-grape-900">{item.title}</p>
+                            <p className="text-grape-700">{item.child_name}</p>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              <StatusPill status={item.status} />
+                              {item.awaiting_approval && <span className="chip bg-sunny-200 text-grape-900">⏳ Needs a yes</span>}
+                              {stars > 0 && <span className="chip bg-sunny-100 text-grape-900">{'⭐'.repeat(stars)}</span>}
+                            </div>
+                          </button>
                         </li>
                       )
                     })}

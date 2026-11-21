@@ -163,12 +163,18 @@ def prune_unverified_users(db: Session, now: datetime) -> None:
 
 def delete_user(db: Session, user: models.User) -> None:
     # Tasks they created, their assignments, star history and redemptions cascade through the ORM.
-    db.query(models.TaskStatusLog).filter(models.TaskStatusLog.changed_by == user.id).delete()
     # A coin change a removed parent made stays on the kid's record, just without a name.
     db.query(models.CoinChange).filter(models.CoinChange.parent_id == user.id).update({"parent_id": None})
     db.query(models.TaskOccurrence).filter(models.TaskOccurrence.completed_by == user.id).update({"completed_by": None})
+    # Their inbox goes with them; notes they sent stay in other inboxes without a name. History keeps the line, without the name.
+    db.query(models.Notification).filter(models.Notification.recipient_id == user.id).delete()
+    db.query(models.Notification).filter(models.Notification.sender_id == user.id).update({"sender_id": None})
+    db.query(models.TaskEvent).filter(models.TaskEvent.child_id == user.id).update({"child_id": None})
+    # Turn-taking tasks the child was part of must still have someone holding the turn.
+    turn_tasks = [a.task for a in user.assignments if a.task.task_type == models.TaskType.rotating]
     db.delete(user)
     db.commit()
+    ensure_turns(db, turn_tasks)
 
 
 def authenticate_user(db: Session, identifier: str, password: str) -> Optional[models.User]:
@@ -266,8 +272,17 @@ def task_shape_error(task_type: str, recurrence: Optional[str], assignee_ids: Li
     return None
 
 
-def _log(db: Session, task: models.Task, user_id: int, previous: models.TaskStatus, new: models.TaskStatus) -> None:
-    db.add(models.TaskStatusLog(task_id=task.id, changed_by=user_id, previous_status=previous, new_status=new))
+def _record(
+    db: Session,
+    task: models.Task,
+    kind: str,
+    child_id: Optional[int] = None,
+    occurrence: Optional[models.TaskOccurrence] = None,
+    note: Optional[str] = None,
+) -> None:
+    """Add a line to the mission's history. The caller commits."""
+    day = as_utc(occurrence.occurrence_date).date() if occurrence else None
+    db.add(models.TaskEvent(task_id=task.id, kind=kind, child_id=child_id, occurrence_date=day, note=note))
 
 
 def create_task(db: Session, data: schemas.TaskCreate, creator_id: int) -> models.Task:
@@ -289,7 +304,7 @@ def create_task(db: Session, data: schemas.TaskCreate, creator_id: int) -> model
     db.add(task)
     db.flush()
     assign_task(task, data.assignee_ids)
-    _log(db, task, creator_id, task.status, task.status)
+    _record(db, task, "created")
     sync_occurrences(task)
     db.commit()
     db.refresh(task)
@@ -313,13 +328,16 @@ def assign_task(task: models.Task, child_ids: List[int]) -> List[int]:
             added.append(child_id)
         assignment.rotation_order = order if rotating else None
     ordered = sorted(task.assignments, key=lambda a: child_ids.index(a.child_id))
-    active = None
     if rotating:
-        active = next((a for a in ordered if a.is_active and not a.completed), None) or next(
-            (a for a in ordered if not a.completed), None
-        )
-    for assignment in ordered:
-        assignment.is_active = (assignment is active) if rotating else True
+        current = next((a for a in ordered if a.is_active), None)
+        active = current or ordered[0]
+        for assignment in ordered:
+            assignment.is_active = assignment is active
+        if current is None:  # the child holding the turn was removed, so the first child takes it
+            active.completed, active.completed_at = False, None
+    else:
+        for assignment in ordered:
+            assignment.is_active = True
     return added
 
 
@@ -409,6 +427,7 @@ def update_task(db: Session, task: models.Task, task_update: schemas.TaskUpdate)
     if task.task_type != models.TaskType.recurring:
         task.recurrence = None
     added = assign_task(task, assignee_ids if assignee_ids is not None else [a.child_id for a in task.assignments])
+    _record(db, task, "edited")
     sync_occurrences(task)
     db.commit()
     db.refresh(task)
@@ -424,32 +443,37 @@ def _rotation(task: models.Task) -> List[models.TaskAssignment]:
     return sorted(task.assignments, key=lambda a: a.rotation_order or 0)
 
 
-def _next_in_rotation(ordered: List[models.TaskAssignment], current: Optional[models.TaskAssignment]):
-    start = ordered.index(current) + 1 if current in ordered else 0
-    return next((a for a in ordered[start:] + ordered[:start] if a is not current and not a.completed), None)
-
-
-def advance_rotating_task(db: Session, task: models.Task, user_id: int) -> Optional[int]:
-    """Pass a rotating task to the next child in order. Returns the newly active child id."""
-    ordered = _rotation(task)
-    current = next((a for a in ordered if a.is_active), None)
+def _next_in_rotation(ordered: List[models.TaskAssignment], current: Optional[models.TaskAssignment]) -> models.TaskAssignment:
+    """The child after `current`, wrapping around to the first child. Without a current child, the first one."""
     if current is None:
-        finished = [a for a in ordered if a.completed_at]
-        current = max(finished, key=lambda a: as_utc(a.completed_at)) if finished else None
-    following = _next_in_rotation(ordered, current)
-    if following is None:
-        # Everyone has had their turn: start a new round.
-        for assignment in ordered:
-            assignment.completed = False
-            assignment.completed_at = None
-        following = _next_in_rotation(ordered, current)
-    for assignment in ordered:
+        return ordered[0]
+    return ordered[(ordered.index(current) + 1) % len(ordered)]
+
+
+def _hand_turn(db: Session, task: models.Task, current: Optional[models.TaskAssignment]) -> models.TaskAssignment:
+    """Make the child after `current` the only active one. A turn-taking task never finishes; it cycles."""
+    following = _next_in_rotation(_rotation(task), current)
+    for assignment in task.assignments:
         assignment.is_active = assignment is following
-    previous = task.status
+    following.completed, following.completed_at = False, None
     task.status = models.TaskStatus.pending
-    _log(db, task, user_id, previous, task.status)
+    _record(db, task, "turn_passed", child_id=current.child_id if current else None, note=f"{display_name(following.child)}'s turn now")
+    return following
+
+
+def ensure_turns(db: Session, tasks: List[models.Task]) -> None:
+    """A turn-taking task always has one active child. If the child holding the turn is gone, the first child takes it."""
+    for task in tasks:
+        if task.assignments and not any(a.is_active for a in task.assignments):
+            _hand_turn(db, task, None)
     db.commit()
-    db.refresh(task)
+
+
+def advance_rotating_task(db: Session, task: models.Task) -> int:
+    """Parent passes a rotating task to the next child in order. Returns the newly active child id."""
+    current = next((a for a in task.assignments if a.is_active), None)
+    following = _hand_turn(db, task, current)
+    db.commit()
     return following.child_id
 
 
@@ -465,56 +489,56 @@ def _award(db: Session, child_id: int, task: models.Task) -> None:
     )
 
 
-def complete_assignment(db: Session, assignment: models.TaskAssignment) -> Optional[int]:
-    """Mark a child's assignment done and award stars. For rotating tasks returns the next child's id."""
+def complete_assignment(db: Session, assignment: models.TaskAssignment, approved: bool = False) -> Optional[int]:
+    """Mark a child's assignment done and award stars. A turn-taking task passes on: returns the next child's id."""
     task = assignment.task
-    previous = task.status
     assignment.completed = True
     assignment.completed_at = utcnow()
     assignment.awaiting_approval = False
+    _award(db, assignment.child_id, task)
+    _record(db, task, "approved" if approved else "completed", child_id=assignment.child_id)
     next_child_id = None
     if task.task_type == models.TaskType.rotating:
-        assignment.is_active = False
-        following = _next_in_rotation(_rotation(task), assignment)
-        if following:
-            following.is_active = True
-            next_child_id = following.child_id
-            task.status = models.TaskStatus.pending
-        else:
-            task.status = models.TaskStatus.completed
+        # A child whose turn already passed (approved late) does not move the turn.
+        if assignment.is_active:
+            next_child_id = _hand_turn(db, task, assignment).child_id
     elif all(a.completed for a in task.assignments):
         task.status = models.TaskStatus.completed
     else:
         task.status = models.TaskStatus.in_progress
-    _award(db, assignment.child_id, task)
-    _log(db, task, assignment.child_id, previous, task.status)
     db.commit()
     return next_child_id
 
 
 def request_assignment_approval(db: Session, assignment: models.TaskAssignment) -> None:
     assignment.awaiting_approval = True
+    _record(db, assignment.task, "approval_requested", child_id=assignment.child_id)
     db.commit()
 
 
 def reject_assignment(db: Session, assignment: models.TaskAssignment) -> None:
     assignment.awaiting_approval = False
+    _record(db, assignment.task, "declined", child_id=assignment.child_id)
     db.commit()
 
 
-def get_task_status_logs(db: Session, task_id: int) -> List[models.TaskStatusLog]:
+def get_task_events(db: Session, task_id: int) -> List[models.TaskEvent]:
     return (
-        db.query(models.TaskStatusLog)
-        .filter(models.TaskStatusLog.task_id == task_id)
-        .order_by(models.TaskStatusLog.changed_at.desc(), models.TaskStatusLog.id.desc())
+        db.query(models.TaskEvent)
+        .filter(models.TaskEvent.task_id == task_id)
+        .order_by(models.TaskEvent.at.desc(), models.TaskEvent.id.desc())
         .all()
     )
 
 
-def update_task_status(db: Session, task: models.Task, user_id: int, new_status: models.TaskStatus) -> None:
-    if task.status != new_status:
-        _log(db, task, user_id, task.status, new_status)
+def update_task_status(db: Session, task: models.Task, new_status: models.TaskStatus) -> None:
+    previous = task.status
+    if previous != new_status:
         task.status = new_status
+        if new_status == models.TaskStatus.completed:
+            _record(db, task, "completed")
+        elif previous == models.TaskStatus.completed:
+            _record(db, task, "reset")
         db.commit()
 
 
@@ -522,26 +546,36 @@ def get_occurrence(db: Session, occurrence_id: int) -> Optional[models.TaskOccur
     return db.get(models.TaskOccurrence, occurrence_id)
 
 
+def _mark_occurrence(occurrence: models.TaskOccurrence, user_id: int, new_status: models.TaskStatus) -> None:
+    done = new_status == models.TaskStatus.completed
+    occurrence.status = new_status
+    occurrence.completed_at = utcnow() if done else None
+    occurrence.completed_by = user_id if done else None
+    occurrence.awaiting_approval = False
+
+
 def set_occurrence_status(db: Session, occurrence: models.TaskOccurrence, user_id: int, new_status: models.TaskStatus) -> models.TaskOccurrence:
+    """A parent sets an occurrence's status directly, without a child."""
     previous = occurrence.status
     if previous != new_status:
-        occurrence.status = new_status
-        done = new_status == models.TaskStatus.completed
-        occurrence.completed_at = utcnow() if done else None
-        occurrence.completed_by = user_id if done else None
-        occurrence.awaiting_approval = False
-        _log(db, occurrence.task, user_id, previous, new_status)
+        _mark_occurrence(occurrence, user_id, new_status)
+        if new_status == models.TaskStatus.completed:
+            _record(db, occurrence.task, "completed", occurrence=occurrence)
+        elif previous == models.TaskStatus.completed:
+            _record(db, occurrence.task, "reset", occurrence=occurrence)
         db.commit()
     db.refresh(occurrence)
     return occurrence
 
 
-def complete_occurrence(db: Session, occurrence: models.TaskOccurrence, child_id: int) -> bool:
-    """A child completes an occurrence. Returns False if it was already completed."""
+def complete_occurrence(db: Session, occurrence: models.TaskOccurrence, child_id: int, approved: bool = False) -> bool:
+    """A child completes an occurrence (or a parent approves it). Returns False if it was already completed."""
     if occurrence.status == models.TaskStatus.completed:
         return False
     _award(db, child_id, occurrence.task)
-    set_occurrence_status(db, occurrence, child_id, models.TaskStatus.completed)
+    _mark_occurrence(occurrence, child_id, models.TaskStatus.completed)
+    _record(db, occurrence.task, "approved" if approved else "completed", child_id=child_id, occurrence=occurrence)
+    db.commit()
     return True
 
 
@@ -549,10 +583,12 @@ def request_occurrence_approval(db: Session, occurrence: models.TaskOccurrence, 
     """Record that a child says they did it. completed_by holds that child until a parent decides."""
     occurrence.awaiting_approval = True
     occurrence.completed_by = child_id
+    _record(db, occurrence.task, "approval_requested", child_id=child_id, occurrence=occurrence)
     db.commit()
 
 
 def reject_occurrence(db: Session, occurrence: models.TaskOccurrence) -> None:
+    _record(db, occurrence.task, "declined", child_id=occurrence.completed_by, occurrence=occurrence)
     occurrence.awaiting_approval = False
     occurrence.completed_by = None
     db.commit()
@@ -791,3 +827,86 @@ def allowance_view(db: Session, child: models.User) -> dict:
         "changes": changes,
     }
 
+
+# ---------------------------------------------------------------- inbox, announcements and email settings
+
+
+def notify(
+    db: Session,
+    recipient_ids: Iterable[int],
+    kind: str,
+    title: str,
+    body: str,
+    sender_id: Optional[int] = None,
+    task_id: Optional[int] = None,
+    reward_id: Optional[int] = None,
+) -> None:
+    """Put one notification in each recipient's inbox, then commit."""
+    for recipient_id in recipient_ids:
+        db.add(
+            models.Notification(
+                recipient_id=recipient_id,
+                sender_id=sender_id,
+                kind=kind,
+                title=title[:120],
+                body=body[:1000],
+                task_id=task_id,
+                reward_id=reward_id,
+            )
+        )
+    db.commit()
+
+
+def list_notifications(db: Session, user_id: int, archived: bool) -> List[models.Notification]:
+    wanted = "archived" if archived else "active"
+    return (
+        db.query(models.Notification)
+        .filter(models.Notification.recipient_id == user_id, models.Notification.status == wanted)
+        .order_by(models.Notification.created_at.desc(), models.Notification.id.desc())
+        .all()
+    )
+
+
+def set_notification_status(db: Session, notification: models.Notification, status: str) -> models.Notification:
+    notification.status = status
+    db.commit()
+    db.refresh(notification)
+    return notification
+
+
+def allowance_newly_earned(db: Session, child: models.User) -> bool:
+    """True when the kid has reached the target and nobody has been told about it yet this period."""
+    view = allowance_view(db, child)
+    if not view["earned"]:
+        return False
+    start = date.fromisoformat(view["period_start"])
+    told = db.query(models.Notification).filter(models.Notification.recipient_id == child.id, models.Notification.kind == "allowance_earned").all()
+    return not any(as_utc(note.created_at).date() >= start for note in told)
+
+
+def list_announcements(db: Session, family_id: int) -> List[models.Announcement]:
+    return (
+        db.query(models.Announcement)
+        .filter(models.Announcement.family_id == family_id)
+        .order_by(models.Announcement.created_at.desc(), models.Announcement.id.desc())
+        .all()
+    )
+
+
+EMAIL_SETTINGS = {
+    "mission_done": "email_mission_done",
+    "approval_requests": "email_approval_requests",
+    "reward_requests": "email_reward_requests",
+    "announcements": "email_announcements",
+    "allowance": "email_allowance",
+}
+
+
+def email_settings(user: models.User) -> dict:
+    return {key: getattr(user, column) for key, column in EMAIL_SETTINGS.items()}
+
+
+def save_email_settings(db: Session, user: models.User, settings: dict) -> None:
+    for key, value in settings.items():
+        setattr(user, EMAIL_SETTINGS[key], value)
+    db.commit()

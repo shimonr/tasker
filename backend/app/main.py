@@ -70,6 +70,7 @@ def startup() -> None:
             auth.SECRET_KEY = crud.get_or_create_app_secret(db, "jwt_secret")
         create_default_admin(db)
         crud.assign_orphan_families(db)
+        crud.ensure_turns(db, db.query(models.Task).filter(models.Task.task_type == models.TaskType.rotating).all())
     finally:
         db.close()
 
@@ -143,6 +144,11 @@ def token_for(user: models.User) -> dict:
 
 
 def notify_assigned(background: BackgroundTasks, db: Session, child_ids, task: models.Task, parent: models.User, your_turn: bool = False) -> None:
+    your_turn = your_turn or task.task_type == models.TaskType.rotating
+    if your_turn:
+        crud.notify(db, child_ids, "your_turn", "It's your turn! 🔄", task.title, sender_id=parent.id, task_id=task.id)
+    else:
+        crud.notify(db, child_ids, "mission_assigned", "New mission 🎯", f"{crud.display_name(parent)} gave you: {task.title}", sender_id=parent.id, task_id=task.id)
     for child_id in child_ids:
         child = crud.get_user(db, child_id)
         if child.email:
@@ -153,16 +159,49 @@ def notify_assigned(background: BackgroundTasks, db: Session, child_ids, task: m
             background.add_task(push.notify, child.id, "New mission! 🎯", f"{crud.display_name(parent)} gave you: {task.title}", "/child")
 
 
-def notify_completed(background: BackgroundTasks, task: models.Task, child: models.User) -> None:
-    parent = task.creator
-    background.add_task(mailer.send_task_completed, parent.email, parent.full_name, task.title, crud.display_name(child))
-    background.add_task(push.notify, parent.id, "Mission done! 🎉", f"{crud.display_name(child)} finished {task.title}", "/parent")
+def notify_completed(background: BackgroundTasks, db: Session, task: models.Task, child: models.User) -> None:
+    parents = crud.family_parents(db, task.creator.family_id)
+    crud.notify(db, [p.id for p in parents], "mission_done", "Mission done 🎉", f"{crud.display_name(child)} finished {task.title}", sender_id=child.id, task_id=task.id)
+    for parent in parents:
+        if parent.email_mission_done:
+            background.add_task(mailer.send_task_completed, parent.email, parent.full_name, task.title, crud.display_name(child))
+    creator = task.creator
+    background.add_task(push.notify, creator.id, "Mission done! 🎉", f"{crud.display_name(child)} finished {task.title}", "/parent")
 
 
-def notify_approval_requested(background: BackgroundTasks, task: models.Task, child: models.User) -> None:
-    parent = task.creator
-    background.add_task(mailer.send_approval_request, parent.email, parent.full_name, crud.display_name(child), task.title)
-    background.add_task(push.notify, parent.id, "Approval needed 👀", f"{crud.display_name(child)} finished {task.title}", "/parent")
+def notify_approval_requested(background: BackgroundTasks, db: Session, task: models.Task, child: models.User) -> None:
+    parents = crud.family_parents(db, task.creator.family_id)
+    crud.notify(db, [p.id for p in parents], "approval_request", "Approval needed 👀", f"{crud.display_name(child)} finished {task.title}", sender_id=child.id, task_id=task.id)
+    for parent in parents:
+        if parent.email_approval_requests:
+            background.add_task(mailer.send_approval_request, parent.email, parent.full_name, crud.display_name(child), task.title)
+    creator = task.creator
+    background.add_task(push.notify, creator.id, "Approval needed 👀", f"{crud.display_name(child)} finished {task.title}", "/parent")
+
+
+def notify_decided(db: Session, task: models.Task, child_id: int, parent: models.User, approved: bool) -> None:
+    if approved:
+        crud.notify(db, [child_id], "approved", "Approved! ✅", f"{crud.display_name(parent)} approved {task.title}", sender_id=parent.id, task_id=task.id)
+    else:
+        crud.notify(db, [child_id], "declined", "Mission sent back", f"{crud.display_name(parent)} asked you to try {task.title} again.", sender_id=parent.id, task_id=task.id)
+
+
+def notify_allowance(background: BackgroundTasks, db: Session, child: models.User) -> None:
+    """Tell the kid and their parents when the coins reach the allowance target: once per period."""
+    if not crud.allowance_newly_earned(db, child):
+        return
+    parents = crud.family_parents(db, child.family_id)
+    name = crud.display_name(child)
+    crud.notify(
+        db,
+        [child.id, *(p.id for p in parents)],
+        "allowance_earned",
+        "Allowance goal reached! 🏆",
+        f"{name} reached their goal of {child.allowance_target} coins this {child.allowance_period}.",
+    )
+    for parent in parents:
+        if parent.email_allowance:
+            background.add_task(mailer.send_allowance_earned, parent.email, parent.full_name, name, child.allowance_target, child.allowance_period)
 
 
 def validate_task(db: Session, task_type: str, recurrence, assignee_ids: list[int], family_id: int) -> None:
@@ -496,10 +535,10 @@ def parent_task_stats(current_user: models.User = Depends(Parent), db: Session =
     return crud.get_completion_stats(db, current_user.family_id)
 
 
-@app.get("/api/parent/tasks/{task_id}/log", response_model=list[schemas.TaskStatusLogRead])
+@app.get("/api/parent/tasks/{task_id}/log", response_model=list[schemas.TaskEventRead])
 def get_task_logs(task_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     owned_task(db, task_id, current_user)
-    return crud.get_task_status_logs(db, task_id)
+    return crud.get_task_events(db, task_id)
 
 
 @app.put("/api/parent/tasks/{task_id}", response_model=schemas.TaskRead)
@@ -526,7 +565,7 @@ def advance_rotating_task(task_id: int, background: BackgroundTasks, current_use
     task = owned_task(db, task_id, current_user)
     if task.task_type != models.TaskType.rotating:
         raise HTTPException(status_code=400, detail="Only rotating tasks can be advanced")
-    next_child_id = crud.advance_rotating_task(db, task, current_user.id)
+    next_child_id = crud.advance_rotating_task(db, task)
     notify_assigned(background, db, [next_child_id], task, current_user, your_turn=True)
     return task
 
@@ -534,9 +573,13 @@ def advance_rotating_task(task_id: int, background: BackgroundTasks, current_use
 @app.post("/api/parent/tasks/{task_id}/approve", response_model=schemas.TaskRead)
 def approve_task(task_id: int, body: schemas.ChildRef, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     task = owned_task(db, task_id, current_user)
-    next_child_id = crud.complete_assignment(db, waiting_assignment(task, body.child_id))
+    assignment = waiting_assignment(task, body.child_id)
+    child = assignment.child
+    next_child_id = crud.complete_assignment(db, assignment, approved=True)
+    notify_decided(db, task, child.id, current_user, approved=True)
     if next_child_id:
         notify_assigned(background, db, [next_child_id], task, current_user, your_turn=True)
+    notify_allowance(background, db, child)
     return task
 
 
@@ -544,15 +587,20 @@ def approve_task(task_id: int, body: schemas.ChildRef, background: BackgroundTas
 def reject_task(task_id: int, body: schemas.ChildRef, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     task = owned_task(db, task_id, current_user)
     crud.reject_assignment(db, waiting_assignment(task, body.child_id))
+    notify_decided(db, task, body.child_id, current_user, approved=False)
     return task
 
 
 @app.post("/api/parent/occurrences/{occurrence_id}/approve", response_model=schemas.OccurrenceRead)
-def approve_occurrence(occurrence_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+def approve_occurrence(occurrence_id: int, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     occurrence = owned_occurrence(db, occurrence_id, current_user)
     if not occurrence.awaiting_approval:
         raise HTTPException(status_code=400, detail="Nothing is waiting for approval")
-    crud.complete_occurrence(db, occurrence, occurrence.completed_by)
+    child = crud.get_user(db, occurrence.completed_by)
+    task = occurrence.task
+    crud.complete_occurrence(db, occurrence, child.id, approved=True)
+    notify_decided(db, task, child.id, current_user, approved=True)
+    notify_allowance(background, db, child)
     return occurrence
 
 
@@ -561,7 +609,9 @@ def reject_occurrence(occurrence_id: int, current_user: models.User = Depends(Pa
     occurrence = owned_occurrence(db, occurrence_id, current_user)
     if not occurrence.awaiting_approval:
         raise HTTPException(status_code=400, detail="Nothing is waiting for approval")
+    child_id = occurrence.completed_by
     crud.reject_occurrence(db, occurrence)
+    notify_decided(db, occurrence.task, child_id, current_user, approved=False)
     return occurrence
 
 
@@ -644,7 +694,11 @@ def fulfill_redemption(redemption_id: int, current_user: models.User = Depends(P
     redemption = crud.get_redemption(db, redemption_id)
     if not redemption or redemption.child.family_id != current_user.family_id:
         raise not_found("Redemption not found")
-    return crud.fulfill_redemption(db, redemption)
+    was_fulfilled = redemption.status == models.RedemptionStatus.fulfilled
+    fulfilled = crud.fulfill_redemption(db, redemption)
+    if not was_fulfilled:
+        crud.notify(db, [fulfilled.child_id], "reward_decision", "Reward ready! 🎉", f"{fulfilled.reward_name} is all set. Enjoy!", sender_id=current_user.id, reward_id=fulfilled.reward_id)
+    return fulfilled
 
 
 # ---------------------------------------------------------------- shared task endpoints
@@ -653,13 +707,15 @@ def fulfill_redemption(redemption_id: int, current_user: models.User = Depends(P
 @app.post("/api/tasks/{task_id}/status", response_model=schemas.Message)
 def update_task_status(task_id: int, status_update: schemas.TaskStatusUpdate, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
     task = visible_task(db, task_id, current_user)
+    if task.task_type == models.TaskType.rotating and status_update.status == schemas.TaskStatus.completed:
+        raise HTTPException(status_code=400, detail="Turn-taking tasks pass from child to child instead of finishing")
     if current_user.role == models.UserRole.child:
         assignment = next(a for a in task.assignments if a.child_id == current_user.id)
         if status_update.status == schemas.TaskStatus.completed:
             raise HTTPException(status_code=400, detail="Use the complete action to finish a task")
         if task.task_type == models.TaskType.rotating and not assignment.is_active:
             raise HTTPException(status_code=400, detail="This task is not active for you yet")
-    crud.update_task_status(db, task, current_user.id, models.TaskStatus(status_update.status))
+    crud.update_task_status(db, task, models.TaskStatus(status_update.status))
     return {"message": "Task status updated"}
 
 
@@ -703,12 +759,13 @@ def complete_task(task_id: int, background: BackgroundTasks, current_user: model
         if assignment.awaiting_approval:
             return {"message": "Already waiting for your parent to approve"}
         crud.request_assignment_approval(db, assignment)
-        notify_approval_requested(background, task, current_user)
+        notify_approval_requested(background, db, task, current_user)
         return {"message": "Sent to your parent to approve"}
     next_child_id = crud.complete_assignment(db, assignment)
-    notify_completed(background, task, current_user)
+    notify_completed(background, db, task, current_user)
     if next_child_id:
         notify_assigned(background, db, [next_child_id], task, task.creator, your_turn=True)
+    notify_allowance(background, db, current_user)
     return {"message": "Task marked completed"}
 
 
@@ -721,10 +778,11 @@ def complete_occurrence(occurrence_id: int, background: BackgroundTasks, current
     if task.requires_approval:
         if occurrence.status != models.TaskStatus.completed and not occurrence.awaiting_approval:
             crud.request_occurrence_approval(db, occurrence, current_user.id)
-            notify_approval_requested(background, task, current_user)
+            notify_approval_requested(background, db, task, current_user)
         return occurrence
     if crud.complete_occurrence(db, occurrence, current_user.id):
-        notify_completed(background, task, current_user)
+        notify_completed(background, db, task, current_user)
+        notify_allowance(background, db, current_user)
     return occurrence
 
 
@@ -734,13 +792,20 @@ def child_rewards(current_user: models.User = Depends(Child), db: Session = Depe
 
 
 @app.post("/api/child/rewards/{reward_id}/redeem", response_model=schemas.RedemptionRead)
-def redeem_reward(reward_id: int, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+def redeem_reward(reward_id: int, background: BackgroundTasks, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
     reward = crud.get_reward(db, reward_id)
     if not reward or reward.family_id != current_user.family_id or not reward.active:
         raise not_found("Reward not found")
     if crud.get_child_stats(db, current_user.id)["balance"] < reward.cost:
         raise HTTPException(status_code=400, detail="Not enough stars yet")
-    return crud.redeem(db, current_user, reward)
+    redemption = crud.redeem(db, current_user, reward)
+    parents = crud.family_parents(db, current_user.family_id)
+    name = crud.display_name(current_user)
+    crud.notify(db, [p.id for p in parents], "reward_request", "Reward wanted 🎁", f"{name} wants {redemption.reward_name}", sender_id=current_user.id, reward_id=redemption.reward_id)
+    for parent in parents:
+        if parent.email_reward_requests:
+            background.add_task(mailer.send_reward_request, parent.email, parent.full_name, name, redemption.reward_name)
+    return redemption
 
 
 @app.get("/api/child/redemptions", response_model=list[schemas.RedemptionRead])
@@ -826,7 +891,9 @@ def suggest_task(body: schemas.SuggestionIn, background: BackgroundTasks, curren
     db.add(suggestion)
     db.commit()
     db.refresh(suggestion)
-    for parent in crud.family_parents(db, current_user.family_id):
+    parents = crud.family_parents(db, current_user.family_id)
+    crud.notify(db, [p.id for p in parents], "mission_idea", "New idea! 💡", f"{crud.display_name(current_user)} suggested: {body.title}", sender_id=current_user.id)
+    for parent in parents:
         background.add_task(push.notify, parent.id, "New idea! 💡", f"{crud.display_name(current_user)} suggested: {body.title}", "/parent")
     return suggestion
 
@@ -875,7 +942,9 @@ def suggest_reward(body: schemas.RewardSuggestionIn, background: BackgroundTasks
     db.add(suggestion)
     db.commit()
     db.refresh(suggestion)
-    for parent in crud.family_parents(db, current_user.family_id):
+    parents = crud.family_parents(db, current_user.family_id)
+    crud.notify(db, [p.id for p in parents], "reward_idea", "New reward idea! 🎁", f"{crud.display_name(current_user)} wants: {body.name}", sender_id=current_user.id)
+    for parent in parents:
         background.add_task(push.notify, parent.id, "New reward idea! 🎁", f"{crud.display_name(current_user)} wants: {body.name}", "/parent")
     return suggestion
 
@@ -929,11 +998,12 @@ def kid_allowance(child_id: int, current_user: models.User = Depends(Parent), db
 
 
 @app.put("/api/parent/children/{child_id}/allowance", response_model=schemas.AllowanceRead)
-def set_allowance(child_id: int, body: schemas.AllowanceTargetUpdate, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+def set_allowance(child_id: int, body: schemas.AllowanceTargetUpdate, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     child = owned_child(db, child_id, current_user)
     child.allowance_target = body.target
     child.allowance_period = body.period
     db.commit()
+    notify_allowance(background, db, child)
     return crud.allowance_view(db, child)
 
 
@@ -945,16 +1015,113 @@ def add_coin_change(child_id: int, body: schemas.CoinChangeCreate, background: B
     db.commit()
     db.refresh(change)
     sign = "+" if body.kind == "good" else "−"
+    label = "Good" if body.kind == "good" else "Bad"
+    crud.notify(db, [child.id], "coin_change", f"{label}: {sign}{body.amount} gold coins 🪙", body.reason, sender_id=current_user.id)
     background.add_task(push.notify, child.id, "Gold coins updated 🪙", f"{sign}{body.amount} coins: {body.reason}", "/child")
+    notify_allowance(background, db, child)
     return change
 
 
 @app.delete("/api/parent/coin-changes/{change_id}", response_model=schemas.Message)
-def delete_coin_change(change_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+def delete_coin_change(change_id: int, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     change = db.get(models.CoinChange, change_id)
     if not change or change.child.family_id != current_user.family_id:
         raise not_found("Coin change not found")
+    child = change.child
     db.delete(change)
     db.commit()
+    notify_allowance(background, db, child)
     return {"message": "Coin change removed."}
 
+
+# ---------------------------------------------------------------- inbox
+
+
+def owned_notification(db: Session, notification_id: int, user: models.User) -> models.Notification:
+    """A notification in the user's own inbox that has not been dismissed."""
+    notification = db.get(models.Notification, notification_id)
+    if not notification or notification.recipient_id != user.id or notification.status == "dismissed":
+        raise not_found("Notification not found")
+    return notification
+
+
+@app.get("/api/me/notifications", response_model=list[schemas.NotificationRead])
+def list_notifications(archived: bool = False, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    return crud.list_notifications(db, current_user.id, archived)
+
+
+@app.post("/api/me/notifications/{notification_id}/dismiss", response_model=schemas.Message)
+def dismiss_notification(notification_id: int, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    crud.set_notification_status(db, owned_notification(db, notification_id, current_user), "dismissed")
+    return {"message": "Notification dismissed"}
+
+
+@app.post("/api/me/notifications/{notification_id}/archive", response_model=schemas.NotificationRead)
+def archive_notification(notification_id: int, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    return crud.set_notification_status(db, owned_notification(db, notification_id, current_user), "archived")
+
+
+@app.post("/api/me/notifications/{notification_id}/restore", response_model=schemas.NotificationRead)
+def restore_notification(notification_id: int, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    return crud.set_notification_status(db, owned_notification(db, notification_id, current_user), "active")
+
+
+@app.post("/api/me/notifications/{notification_id}/reply", response_model=schemas.Message)
+def reply_to_notification(notification_id: int, body: schemas.ReplyIn, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    notification = owned_notification(db, notification_id, current_user)
+    if not notification.can_reply:
+        raise HTTPException(status_code=400, detail="There is nobody to reply to")
+    crud.notify(db, [notification.sender_id], "reply", "Reply 💬", body.message, sender_id=current_user.id)
+    return {"message": "Reply sent"}
+
+
+@app.get("/api/me/notification-settings", response_model=schemas.NotificationSettings)
+def get_notification_settings(current_user: models.User = Depends(deps.get_current_user)):
+    return {"email": crud.email_settings(current_user)}
+
+
+@app.put("/api/me/notification-settings", response_model=schemas.NotificationSettings)
+def update_notification_settings(body: schemas.NotificationSettings, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    crud.save_email_settings(db, current_user, body.email.model_dump())
+    return {"email": crud.email_settings(current_user)}
+
+
+# ---------------------------------------------------------------- announcements
+
+
+def announcement_recipients(db: Session, parent: models.User, body: schemas.AnnouncementCreate) -> list[models.User]:
+    members = crud.family_members(db, parent.family_id)
+    if body.audience == "all_kids":
+        return [m for m in members if m.role == models.UserRole.child]
+    if body.audience == "all_parents":
+        return [m for m in members if m.role == models.UserRole.parent]
+    by_id = {m.id: m for m in members}
+    if any(recipient_id not in by_id for recipient_id in body.recipient_ids):
+        raise HTTPException(status_code=400, detail="Recipients must be members of your family")
+    return [by_id[recipient_id] for recipient_id in dict.fromkeys(body.recipient_ids)]
+
+
+@app.post("/api/parent/announcements", response_model=schemas.AnnouncementRead)
+def create_announcement(body: schemas.AnnouncementCreate, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    recipients = announcement_recipients(db, current_user, body)
+    announcement = models.Announcement(
+        family_id=current_user.family_id,
+        title=body.title,
+        message=body.message,
+        audience=body.audience,
+        recipient_count=len(recipients),
+    )
+    db.add(announcement)
+    db.commit()
+    db.refresh(announcement)
+    crud.notify(db, [r.id for r in recipients], "announcement", body.title, body.message, sender_id=current_user.id)
+    sender = crud.display_name(current_user)
+    for recipient in recipients:
+        if recipient.role == models.UserRole.parent and recipient.email_announcements:
+            background.add_task(mailer.send_announcement, recipient.email, recipient.full_name, sender, body.title, body.message)
+    return announcement
+
+
+@app.get("/api/parent/announcements", response_model=list[schemas.AnnouncementRead])
+def list_announcements(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return crud.list_announcements(db, current_user.family_id)

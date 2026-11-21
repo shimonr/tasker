@@ -43,7 +43,7 @@ describe('TaskCard for parents', () => {
     expect(props.onStatusChange).toHaveBeenCalledWith(1, 'failed')
     await userEvent.click(screen.getByRole('button', { name: '✏️ Edit' }))
     expect(props.onEdit).toHaveBeenCalledWith(t)
-    await userEvent.click(screen.getByRole('button', { name: '📜 Log' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Show history of Tidy room' }))
     expect(props.onShowLog).toHaveBeenCalledWith(t)
     await userEvent.click(screen.getByRole('button', { name: 'Delete Tidy room' }))
     expect(props.onDelete).toHaveBeenCalledWith(t)
@@ -71,19 +71,77 @@ describe('TaskCard for parents', () => {
     expect(screen.getByTitle('Gold stars for finishing it')).toHaveTextContent('⭐ 4')
   })
 
-  it('shows whose turn it is and lets the parent pass a rotating task on', async () => {
+  it('shows who has the turn now and who is next, and lets the parent pass a rotating task on', async () => {
     const props = parentProps()
     render(<TaskCard task={rotatingTask()} {...props} />)
-    expect(screen.getByText("🔄 Mia's turn")).toBeInTheDocument()
+    expect(screen.getByText('🔁 Now: Mia · next: leo')).toBeInTheDocument()
     expect(screen.getByText('👥 👉 Mia, leo')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '⏭️ Next kid' }))
     expect(props.onAdvance).toHaveBeenCalledWith(3)
   })
 
-  it('says when everyone had a turn', () => {
-    const done = rotatingTask({ assignments: [assignment(mia.id, { completed: true, is_active: false }), assignment(leo.id, { completed: true, is_active: false })] })
-    render(<TaskCard task={done} {...parentProps()} />)
-    expect(screen.getByText('🏁 Everyone had a turn')).toBeInTheDocument()
+  it('names the next kid in rotation order, skipping one who already had their turn, and wraps round to the start', () => {
+    const turn = (activeId: number) =>
+      rotatingTask({
+        assignments: [
+          assignment(mia.id, { rotation_order: 0, is_active: activeId === mia.id, completed: false }),
+          assignment(leo.id, { rotation_order: 1, is_active: activeId === leo.id, completed: activeId === 4 }),
+          assignment(4, { rotation_order: 2, is_active: activeId === 4, completed: false }),
+        ],
+      })
+    const zoe = { ...mia, id: 4, full_name: 'Zoe' }
+    const { rerender } = render(<TaskCard task={turn(leo.id)} {...parentProps()} kids={[mia, leo, zoe]} />)
+    expect(screen.getByText('🔁 Now: leo · next: Zoe')).toBeInTheDocument()
+    rerender(<TaskCard task={turn(4)} {...parentProps()} kids={[mia, leo, zoe]} />)
+    expect(screen.getByText('🔁 Now: Zoe · next: Mia')).toBeInTheDocument()
+  })
+
+  it('leaves out the next kid when nobody else is still to have a turn', () => {
+    const last = rotatingTask({ assignments: [assignment(mia.id, { rotation_order: 0, is_active: false, completed: true }), assignment(leo.id, { rotation_order: 1, is_active: true })] })
+    render(<TaskCard task={last} {...parentProps()} />)
+    expect(screen.getByText('🔁 Now: leo')).toBeInTheDocument()
+  })
+
+  it('never shows a turn-taking mission as done: no done state, no done option, no tick on a kid who had a turn', () => {
+    const finished = rotatingTask({
+      status: 'completed',
+      assignments: [assignment(mia.id, { completed: true, is_active: false }), assignment(leo.id, { is_active: true })],
+    })
+    render(<TaskCard task={finished} {...parentProps()} />)
+    expect(screen.getByText('👥 Mia, 👉 leo')).toBeInTheDocument()
+    const select = screen.getByLabelText('Task status')
+    expect(select).toHaveValue('pending')
+    expect(within(select).queryByRole('option', { name: /Done/ })).not.toBeInTheDocument()
+  })
+
+  it('says nobody has the turn when a turn-taking mission has no kid up next', () => {
+    render(<TaskCard task={rotatingTask({ assignments: [assignment(mia.id, { is_active: false }), assignment(leo.id, { is_active: false })] })} {...parentProps()} />)
+    expect(screen.getByText('🔁 Nobody has the turn right now')).toBeInTheDocument()
+  })
+
+  it('keeps the Done option for one-time and repeating missions', () => {
+    render(<TaskCard task={task()} {...parentProps()} />)
+    expect(within(screen.getByLabelText('Task status')).getByRole('option', { name: /Done/ })).toBeInTheDocument()
+  })
+
+  it('scrolls to a card when it is flashed, and flashes it only while it has a flash value', () => {
+    const scroll = vi.mocked(Element.prototype.scrollIntoView)
+    scroll.mockClear()
+    const { rerender } = render(<TaskCard task={task({ id: 7 })} {...parentProps()} />)
+    const card = screen.getByRole('heading', { name: 'Tidy room' }).closest('article')!
+    expect(card).toHaveAttribute('id', 'task-7')
+    expect(card).not.toHaveClass('mission-flash')
+    expect(scroll).not.toHaveBeenCalled()
+
+    rerender(<TaskCard task={task({ id: 7 })} {...parentProps()} flash={1} />)
+    expect(card).toHaveClass('mission-flash')
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+
+    rerender(<TaskCard task={task({ id: 7 })} {...parentProps()} flash={2} />)
+    expect(scroll).toHaveBeenCalledTimes(2)
+
+    rerender(<TaskCard task={task({ id: 7 })} {...parentProps()} />)
+    expect(card).not.toHaveClass('mission-flash')
   })
 
   it('edits current and past occurrences of a recurring task', async () => {

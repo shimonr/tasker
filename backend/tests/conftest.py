@@ -61,7 +61,7 @@ def client():
 def sent_emails(monkeypatch):
     """Capture emails instead of calling Brevo."""
     sent = []
-    for name in ("send_welcome", "send_password_reset", "send_task_assigned", "send_task_completed", "send_approval_request", "send_reminder", "send_verification"):
+    for name in ("send_welcome", "send_password_reset", "send_task_assigned", "send_task_completed", "send_approval_request", "send_reminder", "send_verification", "send_reward_request", "send_allowance_earned", "send_announcement"):
         monkeypatch.setattr(main.mailer, name, lambda *args, _name=name: sent.append((_name, args)))
     return sent
 

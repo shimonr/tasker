@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   addCoinChange,
@@ -17,6 +17,7 @@ import {
   fetchChildren,
   fetchFamily,
   fetchKidAllowance,
+  fetchNotifications,
   fetchParentTasks,
   fetchPushConfig,
   fetchRedemptions,
@@ -59,6 +60,7 @@ vi.mock('../api', () => ({
   fetchFamily: vi.fn(),
   fetchParentTasks: vi.fn(),
   fetchPushConfig: vi.fn(),
+  fetchNotifications: vi.fn(),
   subscribePush: vi.fn(),
   unsubscribePush: vi.fn(),
   fetchRedemptions: vi.fn(),
@@ -123,6 +125,7 @@ describe('ParentDashboard', () => {
     vi.mocked(fetchRedemptions).mockResolvedValue([])
     vi.mocked(fetchWeek).mockResolvedValue(week())
     vi.mocked(fetchPushConfig).mockResolvedValue({ public_key: null })
+    vi.mocked(fetchNotifications).mockResolvedValue([])
     vi.mocked(fetchSuggestions).mockResolvedValue([])
     vi.mocked(fetchTaskBank).mockResolvedValue([])
     vi.mocked(fetchRewardBank).mockResolvedValue([])
@@ -279,17 +282,66 @@ describe('ParentDashboard', () => {
     expect(await screen.findByText(/Passed to the next kid/)).toBeInTheDocument()
   })
 
-  it('shows the status log with names', async () => {
+  it('shows the mission history as a timeline, newest first, from the history button next to the title', async () => {
     vi.mocked(fetchTaskLogs).mockResolvedValue([
-      { id: 2, task_id: 1, changed_by: mia.id, previous_status: 'pending', new_status: 'completed', changed_at: '2026-01-02T10:00:00Z' },
-      { id: 1, task_id: 1, changed_by: parent.id, previous_status: 'pending', new_status: 'pending', changed_at: '2026-01-01T10:00:00Z' },
+      { id: 3, at: '2026-01-03T10:00:00Z', kind: 'turn_passed', child_name: 'leo', occurrence_date: null, note: null },
+      { id: 2, at: '2026-01-02T10:00:00Z', kind: 'completed', child_name: 'Mia', occurrence_date: '2026-01-02', note: null },
+      { id: 1, at: '2026-01-01T10:00:00Z', kind: 'created', child_name: null, occurrence_date: null, note: null },
     ])
     await renderDashboard()
-    await userEvent.click(screen.getAllByRole('button', { name: '📜 Log' })[0])
+    await userEvent.click(screen.getByRole('button', { name: 'Show history of Tidy room' }))
+    expect(fetchTaskLogs).toHaveBeenCalledWith(1)
     const dialog = await screen.findByRole('dialog', { name: 'Tidy room' })
-    expect(Array.from(dialog.querySelectorAll('strong')).map((s) => s.textContent)).toEqual(['Mia', 'Mom Rivera'])
+    const items = within(within(dialog).getByRole('list', { name: 'Mission history' })).getAllByRole('listitem')
+    expect(items.map((li) => li.querySelector('p.font-bold')?.textContent)).toEqual(['🔁 Turn passed to leo', '✅ Done by Mia', '🆕 Created'])
+    expect(items[1]).toHaveTextContent('for Fri, Jan 2')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('says there is no history yet for a mission with no entries', async () => {
+    vi.mocked(fetchTaskLogs).mockResolvedValue([])
+    await renderDashboard()
+    await userEvent.click(screen.getByRole('button', { name: 'Show history of Tidy room' }))
+    expect(await screen.findByText('No history yet.')).toBeInTheDocument()
+  })
+
+  it('opens a mission from the week chart: shows every mission, scrolls to its card and flashes it for two seconds', async () => {
+    const busy = week()
+    busy.days[0].items = [{ task_id: 2, occurrence_id: 21, title: 'Brush teeth', child_id: mia.id, child_name: 'Mia', status: 'pending', awaiting_approval: false }]
+    vi.mocked(fetchWeek).mockResolvedValue(busy)
+    await renderDashboard()
+    const status = within(screen.getByRole('group', { name: 'Status' }))
+    await userEvent.click(status.getByRole('button', { name: '😕 Missed' }))
+    expect(screen.queryByRole('heading', { name: 'Brush teeth' })).not.toBeInTheDocument()
+
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Brush teeth in missions' }))
+    expect(status.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    const card = screen.getByRole('heading', { name: 'Brush teeth' }).closest('article')!
+    expect(card).toHaveAttribute('id', 'task-2')
+    expect(card).toHaveClass('mission-flash')
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open Brush teeth in missions' }))
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(2)
+    expect(card).toHaveClass('mission-flash')
+    await waitFor(() => expect(card).not.toHaveClass('mission-flash'), { timeout: 3000 })
+  })
+
+  it('opens a minimized missions list when a mission is tapped in the week chart', async () => {
+    const busy = week()
+    busy.days[0].items = [{ task_id: 1, occurrence_id: null, title: 'Tidy room', child_id: mia.id, child_name: 'Mia', status: 'pending', awaiting_approval: false }]
+    vi.mocked(fetchWeek).mockResolvedValue(busy)
+    await renderDashboard()
+    await userEvent.click(screen.getByRole('button', { name: /🎯 Missions/ }))
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(localStorage.getItem('section-open:parent-missions')).toBe('false')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Tidy room in missions' }))
+    expect(screen.getByRole('button', { name: /🎯 Missions/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('heading', { name: 'Tidy room' }).closest('article')).toHaveClass('mission-flash')
+    expect(localStorage.getItem('section-open:parent-missions')).toBe('true')
   })
 
   it('asks before deleting a task', async () => {
@@ -432,7 +484,7 @@ describe('ParentDashboard', () => {
     await renderDashboard()
     expect(screen.queryByRole('button', { name: /Waiting for your OK \(/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ideas from your kids/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Reward ideas from kids/ })).not.toBeInTheDocument()
   })
 
   it('lists mission ideas from kids, then approves one and declines another', async () => {
@@ -480,6 +532,20 @@ describe('ParentDashboard', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Handed over! 🎁')
   })
 
+  it('keeps reward ideas and requests inside the rewards segment, after the shop', async () => {
+    vi.mocked(fetchRedemptions).mockResolvedValue([redemption({ id: 4, child_name: 'Mia' })])
+    vi.mocked(fetchRewardSuggestions).mockResolvedValue([{ id: 11, name: 'Ice cream', emoji: '🍦', cost: 2, child_id: mia.id, child_name: 'Mia', created_at: '2026-01-05T09:00:00Z' }])
+    await renderDashboard()
+    const segment = sectionOf(/🎁 Rewards/)
+    const ideas = within(segment).getByRole('region', { name: /Reward ideas from kids 1/ })
+    const requests = within(segment).getByRole('region', { name: '🙋 Requests' })
+    expect(ideas).toHaveTextContent('Ice cream')
+    expect(within(requests).getByRole('list', { name: 'Reward requests' })).toHaveTextContent('Mia')
+    expect(segment.querySelector('[aria-label="Rewards"]')!.compareDocumentPosition(ideas) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(ideas.compareDocumentPosition(requests) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /🛎️ Reward requests/ })).not.toBeInTheDocument()
+  })
+
   it('asks for a kid before a mission can be made, and opens the add-a-kid form from there', async () => {
     vi.mocked(fetchChildren).mockResolvedValue([])
     await renderDashboard()
@@ -512,7 +578,7 @@ describe('ParentDashboard', () => {
     vi.mocked(fetchRewardSuggestions).mockResolvedValue(ideas)
     vi.mocked(approveRewardSuggestion).mockResolvedValue(reward({ id: 5, name: 'Ice cream', cost: 2 }))
     await renderDashboard()
-    const inbox = sectionOf(/Reward ideas from your kids \(2\)/)
+    const inbox = screen.getByRole('region', { name: /Reward ideas from kids 2/ })
     const items = within(inbox).getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('Ice creamMia suggests it · ⭐ 2 stars')
     expect(items[1]).toHaveTextContent('Movie nightleo suggests it · ⭐ 3 stars')
@@ -523,13 +589,13 @@ describe('ParentDashboard', () => {
     expect(approveRewardSuggestion).toHaveBeenCalledWith(11, 2)
     expect(await screen.findByRole('status')).toHaveTextContent('Added to the shop! 🎁')
     expect(fetchRewards).toHaveBeenCalledTimes(2)
-    expect(await screen.findByRole('button', { name: /Reward ideas from your kids \(1\)/ })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: /Reward ideas from kids 1/ })).toBeInTheDocument()
 
     vi.mocked(fetchRewardSuggestions).mockResolvedValue([])
-    await userEvent.click(within(sectionOf(/Reward ideas from your kids/)).getByRole('button', { name: '✖️ Decline' }))
+    await userEvent.click(within(screen.getByRole('region', { name: /Reward ideas from kids/ })).getByRole('button', { name: '✖️ Decline' }))
     expect(declineRewardSuggestion).toHaveBeenCalledWith(12)
     expect(await screen.findByText(/Reward idea declined/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Reward ideas from your kids/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /Reward ideas from kids/ })).not.toBeInTheDocument()
   })
 
   it('turns each counter into a filter for its status, counting kids’ tickets, and scrolls to the missions', async () => {

@@ -15,7 +15,7 @@ import {
 } from '../api'
 import type { Allowance, Badge, ChildStats, ProfileUpdate, Redemption, Reward, RewardSuggestionInput, SuggestionInput, Task, User } from '../types'
 import Avatar from '../components/Avatar'
-import BadgeCelebration from '../components/BadgeCelebration'
+import BadgeCelebration, { Celebration } from '../components/BadgeCelebration'
 import BadgeGrid from '../components/BadgeGrid'
 import CollapsibleSection from '../components/CollapsibleSection'
 import CoinChangeList from '../components/CoinChangeList'
@@ -23,7 +23,7 @@ import CoinProgress from '../components/CoinProgress'
 import Confetti from '../components/Confetti'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
-import NotificationToggle from '../components/NotificationToggle'
+import NotificationCenter from '../components/NotificationCenter'
 import ProfileEditor from '../components/ProfileEditor'
 import RedemptionList from '../components/RedemptionList'
 import RewardShop from '../components/RewardShop'
@@ -32,7 +32,9 @@ import SuggestRewardForm from '../components/SuggestRewardForm'
 import TaskCard from '../components/TaskCard'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
+import { takeAllowanceCelebration } from '../lib/allowance'
 import { takeNewBadges } from '../lib/badges'
+import { celebrationsEnabled } from '../lib/celebrations'
 import { currentOccurrence, userName } from '../lib/tasks'
 
 interface ChildDashboardProps {
@@ -66,7 +68,9 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const [suggestingReward, setSuggestingReward] = useState(false)
   /** Badges earned since the kid was last celebrated, shown one at a time. */
   const [badgeQueue, setBadgeQueue] = useState<Badge[]>([])
-  const { toast, attempt, notify } = useToast()
+  /** The allowance period just unlocked, shown once it is earned. */
+  const [unlocked, setUnlocked] = useState<Allowance | null>(null)
+  const { toast, attempt } = useToast()
 
   const load = useCallback(async () => {
     const [nextTasks, nextStats, nextRewards, nextRedemptions, nextAllowance] = await Promise.all([
@@ -83,6 +87,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
     setRewards(nextRewards)
     setRedemptions(nextRedemptions)
     setAllowance(nextAllowance)
+    if (takeAllowanceCelebration(user.id, nextAllowance, celebrationsEnabled())) setUnlocked(nextAllowance)
     setLoaded(true)
   }, [user.id])
 
@@ -183,7 +188,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
         )}
       </section>
 
-      <NotificationToggle onNotify={notify} />
+      <NotificationCenter user={user} />
 
       {loaded && (
         <CollapsibleSection id="kid-missions" title="📋 My missions" className="">
@@ -238,6 +243,16 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
 
       {badgeQueue.length > 0 && (
         <BadgeCelebration key={badgeQueue[0].key} badge={badgeQueue[0]} onClose={() => setBadgeQueue((queue) => queue.slice(1))} />
+      )}
+
+      {unlocked && badgeQueue.length === 0 && (
+        <Celebration
+          title="🎉 Allowance unlocked! 🪙"
+          subtitle="Goal reached"
+          emoji="🪙"
+          caption={unlocked.target === null ? 'You reached your goal!' : `You reached your goal of ${unlocked.target} gold coins`}
+          onClose={() => setUnlocked(null)}
+        />
       )}
 
       {suggestingReward && (

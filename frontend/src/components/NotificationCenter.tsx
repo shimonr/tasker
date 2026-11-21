@@ -1,0 +1,212 @@
+import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { archiveNotification, dismissNotification, fetchNotifications, replyToNotification, restoreNotification, sendAnnouncement } from '../api'
+import { KIND_EMOJI, timeAgo } from '../lib/notifications'
+import type { AnnouncementInput, Notification, User } from '../types'
+import AnnouncementForm from './AnnouncementForm'
+import CollapsibleSection from './CollapsibleSection'
+import { useToast } from './Toast'
+
+const REPLY_MAX = 500
+
+interface NotificationItemProps {
+  item: Notification
+  archived: boolean
+  /** Resolves true when the reply went out, which closes the reply box. */
+  onReply: (message: string) => Promise<boolean>
+  onArchive: () => void
+  onRestore: () => void
+  onDismiss: () => void
+}
+
+/** One inbox item: its kind, what it says, who and when, and what the reader can do with it. */
+function NotificationItem({ item, archived, onReply, onArchive, onRestore, onDismiss }: NotificationItemProps) {
+  const [replying, setReplying] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+
+  const cancelReply = () => {
+    setReplying(false)
+    setDraft('')
+  }
+
+  const sendReply = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSending(true)
+    const sent = await onReply(draft.trim())
+    setSending(false)
+    if (sent) cancelReply()
+  }
+
+  return (
+    <li className="rounded-3xl border-2 border-grape-100 bg-white p-4">
+      <div className="flex items-start gap-3">
+        <span className="text-3xl" aria-hidden="true">
+          {KIND_EMOJI[item.kind]}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="break-words font-bold text-grape-900">{item.title}</p>
+          <p className="mt-1 whitespace-pre-line break-words text-grape-700">{item.body}</p>
+          <p className="mt-1 text-sm font-semibold text-grape-400">
+            {item.from_name && <>{item.from_name} · </>}
+            <time dateTime={item.created_at}>{timeAgo(item.created_at)}</time>
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {item.can_reply && !archived && !replying && (
+          <button type="button" className="btn-sunny btn-sm" onClick={() => setReplying(true)}>
+            💬 Reply
+          </button>
+        )}
+        {archived ? (
+          <button type="button" className="btn-ghost btn-sm" onClick={onRestore}>
+            ↩️ Restore
+          </button>
+        ) : (
+          <button type="button" className="btn-ghost btn-sm" onClick={onArchive}>
+            🗃️ Archive
+          </button>
+        )}
+        <button type="button" className="btn-ghost btn-sm" onClick={onDismiss}>
+          ✖️ Dismiss
+        </button>
+      </div>
+
+      {replying && (
+        <form className="mt-3 space-y-2" onSubmit={sendReply} aria-label={`Reply to ${item.title}`}>
+          <label className="label" htmlFor={`reply-${item.id}`}>
+            Your reply
+          </label>
+          <textarea
+            id={`reply-${item.id}`}
+            rows={3}
+            maxLength={REPLY_MAX}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            className="input resize-y"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm text-grape-700">
+              {draft.length}/{REPLY_MAX}
+            </span>
+            <div className="flex gap-2">
+              <button type="button" className="btn-ghost btn-sm" onClick={cancelReply}>
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary btn-sm" disabled={draft.trim() === '' || sending}>
+                {sending ? '💬 Sending…' : '💬 Send reply'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+    </li>
+  )
+}
+
+interface NotificationCenterProps {
+  user: User
+  /** Parents only: the family, so an announcement can be sent to picked people. */
+  members?: User[]
+}
+
+/**
+ * The bundled inbox for parents and kids: what happened, what is waiting for an answer, and the archive.
+ * Parents also send announcements from here.
+ */
+export default function NotificationCenter({ user, members = [] }: NotificationCenterProps) {
+  const [tab, setTab] = useState<'inbox' | 'archived'>('inbox')
+  const [inbox, setInbox] = useState<Notification[]>([])
+  const [archive, setArchive] = useState<Notification[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [announcing, setAnnouncing] = useState(false)
+  const { toast, attempt, notify } = useToast()
+
+  const load = useCallback(async () => {
+    const [active, archived] = await Promise.all([fetchNotifications(false), fetchNotifications(true)])
+    setInbox(active)
+    setArchive(archived)
+    setLoaded(true)
+  }, [])
+
+  useEffect(() => {
+    attempt(load)
+  }, [attempt, load])
+
+  /** Runs an action, then fetches both lists again so the count and the lists stay true. */
+  const run = (action: () => Promise<unknown>, success?: string) => attempt(() => action().then(load), success)
+
+  const announce = async (input: AnnouncementInput) => {
+    try {
+      const sent = await sendAnnouncement(input)
+      notify(`Announcement sent to ${sent.recipient_count} ${sent.recipient_count === 1 ? 'person' : 'people'} 📣`)
+      return true
+    } catch (error) {
+      notify((error as Error).message, 'error')
+      return false
+    }
+  }
+
+  const archived = tab === 'archived'
+  const shown = archived ? archive : inbox
+
+  return (
+    <>
+      {toast}
+      <CollapsibleSection
+        id="notifications"
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            🔔 Notifications
+            {inbox.length > 0 && (
+              <>
+                {' '}
+                <span className="chip bg-bubble-500 text-white">{inbox.length}</span>
+              </>
+            )}
+          </span>
+        }
+        className="card mb-6 border-bubble-200"
+      >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+            <button type="button" aria-pressed={!archived} onClick={() => setTab('inbox')} className={`${archived ? 'btn-ghost' : 'btn-primary'} btn-sm`}>
+              📥 Inbox
+            </button>
+            <button type="button" aria-pressed={archived} onClick={() => setTab('archived')} className={`${archived ? 'btn-primary' : 'btn-ghost'} btn-sm`}>
+              🗃️ Archived
+            </button>
+          </div>
+          {user.role === 'parent' && (
+            <button type="button" className="btn-pink btn-sm" onClick={() => setAnnouncing(true)}>
+              📣 Announce
+            </button>
+          )}
+        </div>
+
+        {loaded && shown.length === 0 ? (
+          <p className="rounded-3xl bg-grape-50 px-4 py-6 text-center font-semibold text-grape-700">
+            {archived ? 'Nothing archived yet. 🗃️' : 'All caught up! 🎉'}
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {shown.map((item) => (
+              <NotificationItem
+                key={item.id}
+                item={item}
+                archived={archived}
+                onReply={(message) => run(() => replyToNotification(item.id, message), 'Reply sent! 💬')}
+                onArchive={() => run(() => archiveNotification(item.id))}
+                onRestore={() => run(() => restoreNotification(item.id))}
+                onDismiss={() => run(() => dismissNotification(item.id))}
+              />
+            ))}
+          </ul>
+        )}
+      </CollapsibleSection>
+
+      {announcing && <AnnouncementForm people={members.filter((member) => member.id !== user.id)} onSubmit={announce} onClose={() => setAnnouncing(false)} />}
+    </>
+  )
+}

@@ -118,6 +118,19 @@
   }
 }
 
+/* A mission card that the week chart opened flashes its border for two seconds (the parent dashboard clears it after 2s). */
+.mission-flash {
+  animation: mission-flash 2s ease-out;
+}
+
+@keyframes mission-flash {
+  0%,
+  30% {
+    border-color: #ffd43b;
+    box-shadow: 0 0 0 6px rgba(255, 212, 59, 0.5);
+  }
+}
+
 /*
  * Printing the week view prints only the week sheet (#week-chart). Everything else is removed from the layout with
  * display: none, not visibility: hidden, so the hidden sections take no paper and no blank pages are printed.

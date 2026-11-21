@@ -34,6 +34,22 @@ describe('RedemptionList', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
+  it('keeps a kid’s status as a small pill under the details, and the parent’s button beside them', () => {
+    const { unmount } = render(<RedemptionList redemptions={[redemption({ status: 'requested' })]} emptyText="none" />)
+    const kidTicket = screen.getByRole('listitem')
+    const pill = within(kidTicket).getByText('⏳ Waiting for a grown-up')
+    expect(pill).toHaveClass('text-xs', 'whitespace-nowrap')
+    expect(pill.closest('.min-w-0')).toHaveTextContent('Pizza night')
+    expect(pill.closest('.min-w-0')).toHaveTextContent('⭐ 10')
+    unmount()
+
+    render(<RedemptionList redemptions={[redemption({ status: 'requested' })]} emptyText="none" onFulfill={vi.fn()} />)
+    const parentTicket = screen.getByRole('listitem')
+    const fulfill = within(parentTicket).getByRole('button', { name: '✅ Fulfill' })
+    expect(within(parentTicket).getByText('Pizza night').closest('.min-w-0')).not.toContainElement(fulfill)
+    expect(within(parentTicket).queryByText('⏳ Waiting for a grown-up')).not.toBeInTheDocument()
+  })
+
   it('shows the empty message when there is nothing yet', () => {
     render(<RedemptionList redemptions={[]} emptyText="Nothing yet." />)
     expect(screen.getByText('Nothing yet.')).toBeInTheDocument()

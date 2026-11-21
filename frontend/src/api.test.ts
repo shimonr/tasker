@@ -91,6 +91,18 @@ describe('api client', () => {
       [() => client.fetchPushConfig(), 'get', '/push/config'],
       [() => client.subscribePush({ endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } }), 'post', '/me/push-subscriptions', { endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } }],
       [() => client.unsubscribePush('https://push.example/1'), 'delete', '/me/push-subscriptions', { endpoint: 'https://push.example/1' }],
+      [() => client.dismissNotification(3), 'post', '/me/notifications/3/dismiss'],
+      [() => client.archiveNotification(3), 'post', '/me/notifications/3/archive'],
+      [() => client.restoreNotification(3), 'post', '/me/notifications/3/restore'],
+      [() => client.replyToNotification(3, 'On my way'), 'post', '/me/notifications/3/reply', { message: 'On my way' }],
+      [() => client.fetchNotificationSettings(), 'get', '/me/notification-settings'],
+      [
+        () => client.saveNotificationSettings({ email: { mission_done: true, approval_requests: false, reward_requests: true, announcements: true, allowance: false } }),
+        'put',
+        '/me/notification-settings',
+        { email: { mission_done: true, approval_requests: false, reward_requests: true, announcements: true, allowance: false } },
+      ],
+      [() => client.sendAnnouncement({ title: 'Hi', message: 'Dinner at 6', audience: 'all_kids', recipient_ids: [] }), 'post', '/parent/announcements', { title: 'Hi', message: 'Dinner at 6', audience: 'all_kids', recipient_ids: [] }],
     ]
     for (const [call, method, url, body] of calls) {
       await expect(call()).resolves.toEqual({ ok: true })
@@ -104,6 +116,13 @@ describe('api client', () => {
     expect(last().params).toEqual({ start: '2026-01-05' })
     await client.fetchWeek()
     expect(last().params).toEqual({ start: undefined })
+  })
+
+  it('asks for the inbox or the archive of notifications', async () => {
+    await client.fetchNotifications(true)
+    expect([last().url, last().params]).toEqual(['/me/notifications', { archived: true }])
+    await client.fetchNotifications(false)
+    expect(last().params).toEqual({ archived: false })
   })
 
   it('logs in with a form-encoded body', async () => {

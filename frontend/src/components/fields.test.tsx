@@ -66,8 +66,22 @@ describe('EmojiPicker', () => {
   it('offers a large set of avatars, grouped by theme', async () => {
     render(<EmojiPicker value={DEFAULT_AVATAR} onChange={vi.fn()} />)
     await userEvent.click(screen.getByRole('button', { name: /Avatar 🦊/ }))
-    expect(AVATAR_GROUPS.map((group) => group.label)).toEqual(['🐾 Animals', '⚽ Sports', '🚀 Space', '🍕 Food', '🐉 Fantasy', '😀 Faces', '🎁 Treats'])
-    expect(AVATARS.length).toBeGreaterThanOrEqual(80)
+    expect(AVATAR_GROUPS.map((group) => group.label)).toEqual([
+      '🐾 Animals',
+      '⚽ Sports',
+      '🚀 Space',
+      '🍕 Food',
+      '🐉 Fantasy',
+      '😀 Faces',
+      '🎁 Treats',
+      '🎵 Music',
+      '🚗 Vehicles',
+      '🌿 Nature',
+      '⛅ Weather',
+      '🏫 School',
+      '💖 Symbols',
+    ])
+    expect(AVATARS.length).toBeGreaterThanOrEqual(240)
     expect(new Set(AVATARS).size).toBe(AVATARS.length)
     expect(screen.getByRole('group', { name: '⚽ Sports' })).toBeInTheDocument()
     expect(within(screen.getByRole('dialog')).getAllByRole('button', { pressed: false })).toHaveLength(AVATARS.length - 1)

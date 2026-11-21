@@ -128,13 +128,19 @@ export interface TaskInput {
   requires_approval?: boolean
 }
 
+/** What happened to a mission, as the history shows it. */
+export type LogKind = 'created' | 'completed' | 'approval_requested' | 'approved' | 'declined' | 'turn_passed' | 'reset' | 'edited'
+
+/** One line of a mission's history, newest first. */
 export interface StatusLog {
   id: number
-  task_id: number
-  changed_by: number
-  previous_status: TaskStatus
-  new_status: TaskStatus
-  changed_at: string
+  at: string
+  kind: LogKind
+  /** The kid this is about, or null when no kid is involved. */
+  child_name: string | null
+  /** For a repeating mission, the day it happened to (yyyy-mm-dd). */
+  occurrence_date: string | null
+  note: string | null
 }
 
 export interface Badge {
@@ -350,4 +356,67 @@ export interface PushConfig {
 export interface PushSubscriptionInput {
   endpoint: string
   keys: { p256dh: string; auth: string }
+}
+
+/** The kinds of inbox item the notification centre shows. */
+export type NotificationKind =
+  | 'mission_assigned'
+  | 'your_turn'
+  | 'mission_done'
+  | 'approval_request'
+  | 'approved'
+  | 'declined'
+  | 'mission_idea'
+  | 'reward_request'
+  | 'reward_idea'
+  | 'reward_decision'
+  | 'coin_change'
+  | 'allowance_earned'
+  | 'announcement'
+  | 'reply'
+
+/** One item in someone's notification centre. Archived items are listed separately. */
+export interface Notification {
+  id: number
+  kind: NotificationKind
+  title: string
+  body: string
+  created_at: string
+  from_name: string | null
+  task_id: number | null
+  reward_id: number | null
+  archived: boolean
+  /** True when the sender can get a reply (a kid's idea, a grown-up's question). */
+  can_reply: boolean
+}
+
+/** Email messages a parent can switch on or off. */
+export interface EmailNotificationSettings {
+  mission_done: boolean
+  approval_requests: boolean
+  reward_requests: boolean
+  announcements: boolean
+  allowance: boolean
+}
+
+export interface NotificationSettings {
+  email: EmailNotificationSettings
+}
+
+export type AnnouncementAudience = 'all_kids' | 'all_parents' | 'specific'
+
+export interface AnnouncementInput {
+  /** 1 to 80 characters. */
+  title: string
+  /** 1 to 1000 characters. */
+  message: string
+  audience: AnnouncementAudience
+  /** Only used for "specific": the people who get it. */
+  recipient_ids: number[]
+}
+
+export interface Announcement extends AnnouncementInput {
+  id: number
+  recipient_count: number
+  created_at: string
 }

@@ -46,6 +46,11 @@ ADDED_COLUMNS = [
     ("users", "allowance_target", "INTEGER"),
     ("users", "allowance_period", "VARCHAR(5) NOT NULL DEFAULT 'week'"),
     ("users", "avatar_photo", "TEXT"),
+    ("users", "email_mission_done", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("users", "email_approval_requests", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("users", "email_reward_requests", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("users", "email_announcements", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("users", "email_allowance", "BOOLEAN NOT NULL DEFAULT TRUE"),
 ]
 
 

@@ -36,6 +36,10 @@ import type {
   User,
   UserUpdate,
   WeekView,
+  Announcement,
+  AnnouncementInput,
+  Notification,
+  NotificationSettings,
 } from './types'
 
 // Same-origin "<base path>/api" by default (nginx or the Vite dev proxy forwards it to the backend).
@@ -176,5 +180,15 @@ export const suggestReward = (suggestion: RewardSuggestionInput) => data<RewardS
 export const fetchPushConfig = () => data<PushConfig>(api.get('/push/config'))
 export const subscribePush = (subscription: PushSubscriptionInput) => data<Message>(api.post('/me/push-subscriptions', subscription))
 export const unsubscribePush = (endpoint: string) => data<Message>(api.delete('/me/push-subscriptions', { data: { endpoint } }))
+
+export const fetchNotifications = (archived: boolean) => data<Notification[]>(api.get('/me/notifications', { params: { archived } }))
+export const dismissNotification = (notificationId: number) => data<Message>(api.post(`/me/notifications/${notificationId}/dismiss`))
+export const archiveNotification = (notificationId: number) => data<Notification>(api.post(`/me/notifications/${notificationId}/archive`))
+export const restoreNotification = (notificationId: number) => data<Notification>(api.post(`/me/notifications/${notificationId}/restore`))
+export const replyToNotification = (notificationId: number, message: string) =>
+  data<Message>(api.post(`/me/notifications/${notificationId}/reply`, { message }))
+export const fetchNotificationSettings = () => data<NotificationSettings>(api.get('/me/notification-settings'))
+export const saveNotificationSettings = (settings: NotificationSettings) => data<NotificationSettings>(api.put('/me/notification-settings', settings))
+export const sendAnnouncement = (announcement: AnnouncementInput) => data<Announcement>(api.post('/parent/announcements', announcement))
 
 export default api

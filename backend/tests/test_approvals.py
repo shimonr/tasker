@@ -87,6 +87,36 @@ def test_approving_a_rotating_turn_passes_it_to_the_next_child(client, family, s
     assert stars(client, family["kid_h"][0]) == 3
 
 
+def test_turn_passes_round_the_group_through_approvals(client, family):
+    ann, ben, cat = family["kids"]
+    task = make_task(client, family, task_type="rotating", assignee_ids=[ann, ben, cat], title="Trash")
+    order = []
+    for _ in range(4):
+        [turn] = [a["child_id"] for a in client.get("/api/parent/tasks", headers=family["parent_h"]).json()[0]["assignments"] if a["is_active"]]
+        order.append(turn)
+        index = family["kids"].index(turn)
+        assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][index]).json()["message"].startswith("Sent")
+        approved = client.post(f"/api/parent/tasks/{task['id']}/approve", json={"child_id": turn}, headers=family["parent_h"]).json()
+        assert approved["status"] == "pending"
+        assert [a["child_id"] for a in approved["assignments"] if a["is_active"]] == [family["kids"][(index + 1) % 3]]
+    assert order == [ann, ben, cat, ann]
+    assert stars(client, family["kid_h"][0]) == 6
+
+
+def test_approving_a_child_whose_turn_has_already_passed_leaves_the_turn_alone(client, family):
+    ann, ben = family["kids"][:2]
+    task = make_task(client, family, task_type="rotating", assignee_ids=[ann, ben], title="Trash")
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0])
+    client.post(f"/api/parent/tasks/{task['id']}/advance", headers=family["parent_h"])
+
+    approved = client.post(f"/api/parent/tasks/{task['id']}/approve", json={"child_id": ann}, headers=family["parent_h"])
+
+    assert approved.status_code == 200
+    assert [a["child_id"] for a in approved.json()["assignments"] if a["is_active"]] == [ben]
+    assert approved.json()["status"] == "pending"
+    assert stars(client, family["kid_h"][0]) == 3
+
+
 def test_recurring_occurrence_waits_for_approval(client, family, sent_emails):
     task = make_task(client, family, task_type="recurring", recurrence="daily", title="Make bed", due_date=None)
     occurrence_id = task["occurrences"][0]["id"]

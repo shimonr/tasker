@@ -1,4 +1,4 @@
-import type { Occurrence, Recurrence, Task, TaskStatus, TaskType, User, UserRole } from '../types'
+import type { Assignment, Occurrence, Recurrence, StatusLog, Task, TaskStatus, TaskType, User, UserRole } from '../types'
 
 const DAY_MS = 86400000
 
@@ -47,6 +47,38 @@ export const groupTasks = (tasks: Task[]) =>
 
 /** The backend returns occurrences newest first; the first one is the current period. */
 export const currentOccurrence = (task: Task): Occurrence | undefined => task.occurrences[0]
+
+/** On a turn-taking mission: the kid who has the turn now, and the kid after them who has not had a turn yet this round. */
+export const turnsFor = (task: Task): { now?: Assignment; next?: Assignment } => {
+  const order = [...task.assignments].sort((a, b) => (a.rotation_order ?? 0) - (b.rotation_order ?? 0))
+  const now = order.find((a) => a.is_active)
+  if (!now) return {}
+  const after = order.indexOf(now)
+  const next = [...order.slice(after + 1), ...order.slice(0, after)].find((a) => !a.completed)
+  return { now, next }
+}
+
+/** One line of a mission's history, e.g. "✅ Done by Ann". A missing kid leaves the name out. */
+export const historyLine = ({ kind, child_name: who }: Pick<StatusLog, 'kind' | 'child_name'>): string => {
+  switch (kind) {
+    case 'created':
+      return '🆕 Created'
+    case 'edited':
+      return '✏️ Edited'
+    case 'reset':
+      return '♻️ Reset'
+    case 'completed':
+      return who ? `✅ Done by ${who}` : '✅ Done'
+    case 'approval_requested':
+      return who ? `🙋 Asked for approval · ${who}` : '🙋 Asked for approval'
+    case 'approved':
+      return who ? `👍 Approved · ${who}` : '👍 Approved'
+    case 'declined':
+      return who ? `👎 Not this time · ${who}` : '👎 Not this time'
+    case 'turn_passed':
+      return who ? `🔁 Turn passed to ${who}` : '🔁 Turn passed'
+  }
+}
 
 export const userName = (user: Pick<User, 'full_name' | 'username' | 'email'>) => user.full_name || user.username || user.email || ''
 
@@ -164,15 +196,18 @@ export interface Ticket {
 /** One ticket per kid on a mission, each with that kid's own status. A repeat has one shared occurrence per day, so its tickets follow that day. */
 export const ticketsFor = (task: Task, kids: User[]): Ticket[] => {
   if (task.task_type !== 'recurring') {
+    // A turn-taking mission is never done: a kid who had a turn is just waiting for the next round, so it shows no done state.
+    const rotating = task.task_type === 'rotating'
+    const missionStatus: TaskStatus = rotating && task.status === 'completed' ? 'pending' : task.status
     return task.assignments.map((a): Ticket => {
       const who = nameFor(a.child_id, kids)
       const key = `task-${task.id}-${a.child_id}`
       // A finished kid is done; a kid who asked for a yes waits; otherwise the mission's own status applies to them.
-      if (a.completed) return { key, childId: a.child_id, who, status: 'completed' }
+      if (a.completed && !rotating) return { key, childId: a.child_id, who, status: 'completed' }
       if (a.awaiting_approval) {
         return { key, childId: a.child_id, who, status: 'waiting', approval: { kind: 'task', key, who, title: task.title, taskId: task.id, childId: a.child_id } }
       }
-      return { key, childId: a.child_id, who, status: task.status }
+      return { key, childId: a.child_id, who, status: missionStatus }
     })
   }
 
