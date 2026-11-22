@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useState } from 'react'
 import { archiveNotification, dismissNotification, fetchNotifications, replyToNotification, restoreNotification, sendAnnouncement } from '../api'
 import { KIND_EMOJI, timeAgo } from '../lib/notifications'
 import type { AnnouncementInput, Notification, User } from '../types'
@@ -11,6 +11,8 @@ const REPLY_MAX = 500
 interface NotificationItemProps {
   item: Notification
   archived: boolean
+  /** Opens what the item is about. Only called for items with a target. */
+  onOpen?: (target: string) => void
   /** Resolves true when the reply went out, which closes the reply box. */
   onReply: (message: string) => Promise<boolean>
   onArchive: () => void
@@ -19,10 +21,19 @@ interface NotificationItemProps {
 }
 
 /** One inbox item: its kind, what it says, who and when, and what the reader can do with it. */
-function NotificationItem({ item, archived, onReply, onArchive, onRestore, onDismiss }: NotificationItemProps) {
+function NotificationItem({ item, archived, onOpen, onReply, onArchive, onRestore, onDismiss }: NotificationItemProps) {
   const [replying, setReplying] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  const target = item.target
+  // Tapping the text opens the item's target. The buttons sit outside this block, so they never open it.
+  const openItem = target && onOpen ? () => onOpen(target) : undefined
+
+  const openFromKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    openItem?.()
+  }
 
   const cancelReply = () => {
     setReplying(false)
@@ -39,12 +50,23 @@ function NotificationItem({ item, archived, onReply, onArchive, onRestore, onDis
 
   return (
     <li className="rounded-3xl border-2 border-grape-100 bg-white p-4">
-      <div className="flex items-start gap-3">
+      <div
+        className={`flex items-start gap-3 ${openItem ? 'cursor-pointer rounded-2xl focus-visible:ring-4 focus-visible:ring-grape-200' : ''}`}
+        role={openItem ? 'button' : undefined}
+        tabIndex={openItem ? 0 : undefined}
+        onClick={openItem}
+        onKeyDown={openFromKeyboard}
+      >
         <span className="text-3xl" aria-hidden="true">
           {KIND_EMOJI[item.kind]}
         </span>
         <div className="min-w-0 flex-1">
           <p className="break-words font-bold text-grape-900">{item.title}</p>
+          {item.quote && (
+            <blockquote className="mt-1 break-words rounded-2xl border-l-4 border-bubble-200 bg-bubble-50 px-3 py-2 text-sm text-grape-700">
+              <span className="font-semibold">↪️ You said:</span> {item.quote}
+            </blockquote>
+          )}
           <p className="mt-1 whitespace-pre-line break-words text-grape-700">{item.body}</p>
           <p className="mt-1 text-sm font-semibold text-grape-400">
             {item.from_name && <>{item.from_name} · </>}
@@ -106,16 +128,22 @@ function NotificationItem({ item, archived, onReply, onArchive, onRestore, onDis
 }
 
 interface NotificationCenterProps {
+  /** Section id, so the layout can save its order and open state. */
+  id?: string
+  /** Open unless the layout or the user has minimized it. */
+  defaultOpen?: boolean
   user: User
   /** Parents only: the family, so an announcement can be sent to picked people. */
   members?: User[]
+  /** Called with an item's target when it is tapped, so the page can open that task, reward or section. */
+  onOpen?: (target: string) => void
 }
 
 /**
  * The bundled inbox for parents and kids: what happened, what is waiting for an answer, and the archive.
  * Parents also send announcements from here.
  */
-export default function NotificationCenter({ user, members = [] }: NotificationCenterProps) {
+export default function NotificationCenter({ id = 'notifications', user, members = [], onOpen, defaultOpen }: NotificationCenterProps) {
   const [tab, setTab] = useState<'inbox' | 'archived'>('inbox')
   const [inbox, setInbox] = useState<Notification[]>([])
   const [archive, setArchive] = useState<Notification[]>([])
@@ -155,7 +183,8 @@ export default function NotificationCenter({ user, members = [] }: NotificationC
     <>
       {toast}
       <CollapsibleSection
-        id="notifications"
+        id={id}
+        defaultOpen={defaultOpen}
         title={
           <span className="inline-flex flex-wrap items-center gap-2">
             🔔 Notifications
@@ -196,6 +225,7 @@ export default function NotificationCenter({ user, members = [] }: NotificationC
                 key={item.id}
                 item={item}
                 archived={archived}
+                onOpen={onOpen}
                 onReply={(message) => run(() => replyToNotification(item.id, message), 'Reply sent! 💬')}
                 onArchive={() => run(() => archiveNotification(item.id))}
                 onRestore={() => run(() => restoreNotification(item.id))}

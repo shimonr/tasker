@@ -74,13 +74,14 @@ describe('TaskCard for parents', () => {
   it('shows who has the turn now and who is next, and lets the parent pass a rotating task on', async () => {
     const props = parentProps()
     render(<TaskCard task={rotatingTask()} {...props} />)
-    expect(screen.getByText('🔁 Now: Mia · next: leo')).toBeInTheDocument()
+    expect(screen.getByText('🔁 Now: Mia')).toBeInTheDocument()
+    expect(screen.getByText('Next: leo')).toBeInTheDocument()
     expect(screen.getByText('👥 👉 Mia, leo')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '⏭️ Next kid' }))
     expect(props.onAdvance).toHaveBeenCalledWith(3)
   })
 
-  it('names the next kid in rotation order, skipping one who already had their turn, and wraps round to the start', () => {
+  it('names the next kid in rotation order, even when the kids before them already had a turn, and wraps round to the start', () => {
     const turn = (activeId: number) =>
       rotatingTask({
         assignments: [
@@ -91,15 +92,26 @@ describe('TaskCard for parents', () => {
       })
     const zoe = { ...mia, id: 4, full_name: 'Zoe' }
     const { rerender } = render(<TaskCard task={turn(leo.id)} {...parentProps()} kids={[mia, leo, zoe]} />)
-    expect(screen.getByText('🔁 Now: leo · next: Zoe')).toBeInTheDocument()
+    expect(screen.getByText('🔁 Now: leo')).toBeInTheDocument()
+    expect(screen.getByText('Next: Zoe')).toBeInTheDocument()
     rerender(<TaskCard task={turn(4)} {...parentProps()} kids={[mia, leo, zoe]} />)
-    expect(screen.getByText('🔁 Now: Zoe · next: Mia')).toBeInTheDocument()
+    expect(screen.getByText('🔁 Now: Zoe')).toBeInTheDocument()
+    expect(screen.getByText('Next: Mia')).toBeInTheDocument()
   })
 
-  it('leaves out the next kid when nobody else is still to have a turn', () => {
-    const last = rotatingTask({ assignments: [assignment(mia.id, { rotation_order: 0, is_active: false, completed: true }), assignment(leo.id, { rotation_order: 1, is_active: true })] })
-    render(<TaskCard task={last} {...parentProps()} />)
+  it('leaves out the next kid when only one kid is on the mission', () => {
+    render(<TaskCard task={rotatingTask({ assignments: [assignment(leo.id, { rotation_order: 0, is_active: true })] })} {...parentProps()} />)
     expect(screen.getByText('🔁 Now: leo')).toBeInTheDocument()
+    expect(screen.queryByText(/Next:/)).not.toBeInTheDocument()
+  })
+
+  it('shows a kid who is not up as waiting for their turn, never as to do', () => {
+    const turns = rotatingTask({ status: 'pending', assignments: [assignment(mia.id, { is_active: true }), assignment(leo.id, { rotation_order: 1, is_active: false })] })
+    render(<TaskCard task={turns} {...parentProps()} tickets={ticketsFor(turns, [mia, leo])} />)
+    const tickets = within(screen.getByRole('list', { name: "Each kid's progress" })).getAllByRole('listitem')
+    expect(tickets[0]).toHaveTextContent('Mia📌 To do')
+    expect(tickets[1]).toHaveTextContent('leo⏸️ Waiting for their turn')
+    expect(tickets[1]).not.toHaveTextContent('To do')
   })
 
   it('never shows a turn-taking mission as done: no done state, no done option, no tick on a kid who had a turn', () => {
@@ -244,10 +256,20 @@ describe('TaskCard for kids', () => {
 
   it('only lets the active kid finish a rotating task', () => {
     const { rerender } = render(<TaskCard task={rotatingTask()} {...childProps(mia.id)} />)
-    expect(screen.getByText('🙌 Your turn!')).toBeInTheDocument()
+    expect(screen.getByText('🔁 Your turn!')).toBeInTheDocument()
     rerender(<TaskCard task={rotatingTask()} {...childProps(leo.id)} />)
     expect(screen.getByText('⏳ Not your turn yet')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '⏳ Not your turn' })).toBeDisabled()
+  })
+
+  it('never shows a turn-taking mission the kid already passed as done', () => {
+    const passed = rotatingTask({
+      status: 'completed',
+      assignments: [assignment(mia.id, { is_active: false, completed: true }), assignment(leo.id, { rotation_order: 1 })],
+    })
+    render(<TaskCard task={passed} {...childProps(mia.id)} />)
+    expect(screen.queryByText(/Done/)).not.toBeInTheDocument()
+    expect(screen.getByText('⏳ Not your turn yet')).toBeInTheDocument()
   })
 
   it("completes today's occurrence and shows read-only history", async () => {
@@ -291,5 +313,63 @@ describe('TaskCard waiting for approval and due-date hints', () => {
     expect(screen.getByText('⏰ Due tomorrow')).toBeInTheDocument()
     rerender(<TaskCard task={task({ due_date: dateInput(0) })} {...parentProps()} />)
     expect(screen.queryByText('⏰ Due today!')).not.toBeInTheDocument()
+  })
+})
+
+describe('TaskCard as a compact list row', () => {
+  const listProps = () => ({ ...parentProps(), variant: 'list' as const })
+
+  it('shows the mission, each kid with a status chip, the due date and the icon actions with tooltips', async () => {
+    const props = listProps()
+    const shared = task({ priority: 'High', status: 'in_progress', assignments: [assignment(mia.id, { completed: true }), assignment(leo.id)] })
+    const { container } = render(<TaskCard task={shared} {...props} tickets={ticketsFor(shared, [mia, leo])} />)
+    const row = screen.getByRole('article')
+    expect(row).toHaveAttribute('id', 'task-1')
+    expect(within(row).getByRole('heading', { name: 'Tidy room' })).toBeInTheDocument()
+    expect(within(row).getByLabelText('Who is doing it')).toHaveTextContent('Mia: ✅ Done')
+    expect(within(row).getByLabelText('Who is doing it')).toHaveTextContent('leo: 🚀 Working on it')
+    expect(within(row).getByText(/Due/)).toBeInTheDocument()
+    expect(container.querySelector('[title="High priority"]')).toHaveClass('bg-bubble-500')
+    expect(within(row).queryByRole('button', { name: '✅ I did it!' })).not.toBeInTheDocument()
+
+    const history = within(row).getByRole('button', { name: 'Show history of Tidy room' })
+    expect(history).toHaveAttribute('title', 'Show history')
+    await userEvent.click(history)
+    expect(props.onShowLog).toHaveBeenCalledWith(shared)
+
+    const edit = within(row).getByRole('button', { name: 'Edit Tidy room' })
+    expect(edit).toHaveAttribute('title', 'Edit')
+    await userEvent.click(edit)
+    expect(props.onEdit).toHaveBeenCalledWith(shared)
+
+    const remove = within(row).getByRole('button', { name: 'Delete Tidy room' })
+    expect(remove).toHaveAttribute('title', 'Delete')
+    await userEvent.click(remove)
+    expect(props.onDelete).toHaveBeenCalledWith(shared)
+  })
+
+  it('says nobody is on a mission with no kids, marks a repeat, and uses a fallback dot for an unknown priority', () => {
+    const { rerender } = render(<TaskCard task={task({ assignments: [], priority: null })} {...listProps()} />)
+    expect(screen.getByLabelText('Who is doing it')).toHaveTextContent('Nobody yet')
+    expect(screen.queryByText(/Due/)).toBeInTheDocument()
+    rerender(<TaskCard task={recurringTask({ priority: 'Urgent' })} {...listProps()} />)
+    expect(screen.getByText('Every day')).toBeInTheDocument()
+    expect(screen.queryByText(/Due/)).not.toBeInTheDocument()
+    expect(document.querySelector('[title="Urgent priority"]')).toHaveClass('bg-grape-200')
+  })
+
+  it('lets a kid see only their own status chip and the due date, with no parent actions', () => {
+    render(<TaskCard task={task({ status: 'in_progress' })} {...childProps()} variant="list" />)
+    const row = screen.getByRole('article')
+    expect(within(row).getByLabelText('Who is doing it')).toHaveTextContent('🚀 Working on it')
+    expect(within(row).getByText(/Due/)).toBeInTheDocument()
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('flashes the row when it is focused, like the card', () => {
+    const { rerender } = render(<TaskCard task={task()} {...listProps()} />)
+    expect(screen.getByRole('article')).not.toHaveClass('mission-flash')
+    rerender(<TaskCard task={task()} {...listProps()} flash={1} />)
+    expect(screen.getByRole('article')).toHaveClass('mission-flash')
   })
 })

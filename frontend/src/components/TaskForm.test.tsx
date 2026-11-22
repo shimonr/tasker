@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { fetchTaskBank } from '../api'
 import TaskForm from './TaskForm'
@@ -208,5 +208,54 @@ describe('TaskForm', () => {
     unmount()
     setup(task({ priority: 'Low', assignments: [assignment(mia.id)] }))
     expect(screen.getByLabelText('⭐ 1')).toBeChecked()
+  })
+
+  it('sends taking-turns kids in the order they were tapped, so the first one starts', async () => {
+    const { onSubmit } = setup()
+    await userEvent.type(screen.getByLabelText('Task name'), 'Walk the dog')
+    await userEvent.click(screen.getByLabelText(/Taking turns/))
+    expect(screen.getByRole('group', { name: '👉 Who starts?' })).toBeInTheDocument()
+    await userEvent.click(screen.getByLabelText(/leo/))
+    await userEvent.click(screen.getByLabelText(/Mia/))
+    await userEvent.click(screen.getByRole('button', { name: '✨ Create task' }))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ task_type: 'rotating', assignee_ids: [leo.id, mia.id] })
+  })
+
+  it('lists the chosen kids first, numbered in turn order, and renumbers when a kid is tapped off', async () => {
+    const { onSubmit } = setup(null, [mia, leo, { ...mia, id: 4, full_name: 'Zoe' }])
+    await userEvent.type(screen.getByLabelText('Task name'), 'Walk the dog')
+    await userEvent.click(screen.getByLabelText(/Taking turns/))
+    await userEvent.click(screen.getByLabelText(/Zoe/))
+    await userEvent.click(screen.getByLabelText(/leo/))
+    await userEvent.click(screen.getByLabelText(/Mia/))
+    const chips = () => within(screen.getByRole('group', { name: '👉 Who starts?' })).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)
+    expect(chips()).toEqual(['1🐯 Zoe', '2🦁 leo', '3🐸 Mia'])
+    await userEvent.click(screen.getByLabelText(/Zoe/))
+    expect(chips()).toEqual(['1🦁 leo', '2🐸 Mia', '🐯 Zoe'])
+    await userEvent.click(screen.getByRole('button', { name: '✨ Create task' }))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ assignee_ids: [leo.id, mia.id] })
+  })
+
+  it('explains that taking turns needs two kids, in the order they take turns', async () => {
+    const { onSubmit } = setup()
+    await userEvent.type(screen.getByLabelText('Task name'), 'Trash')
+    await userEvent.click(screen.getByLabelText(/Taking turns/))
+    await userEvent.click(screen.getByLabelText(/leo/))
+    await userEvent.click(screen.getByRole('button', { name: '✨ Create task' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Taking turns needs at least 2 kids. Tap them in the order they should take turns.')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps the kids of a one-time task that has no turn order saved', () => {
+    setup(task({ assignments: [assignment(leo.id), assignment(mia.id)] }))
+    expect(screen.getByLabelText(/leo/)).toBeChecked()
+    expect(screen.getByLabelText(/Mia/)).toBeChecked()
+  })
+
+  it('starts editing a taking-turns task from its saved rotation, not the order the kids came in', async () => {
+    const { onSubmit } = setup(rotatingTask({ assignments: [assignment(leo.id, { rotation_order: 1 }), assignment(mia.id, { rotation_order: 0 })] }))
+    expect(screen.getByRole('group', { name: '👉 Who starts?' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '💾 Save changes' }))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ assignee_ids: [mia.id, leo.id] })
   })
 })

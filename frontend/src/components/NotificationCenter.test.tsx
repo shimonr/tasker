@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { archiveNotification, dismissNotification, fetchNotifications, replyToNotification, restoreNotification, sendAnnouncement } from '../api'
 import type { Notification, User } from '../types'
@@ -298,6 +298,85 @@ describe('NotificationCenter', () => {
       await userEvent.click(screen.getByRole('radio', { name: '🎯 Specific people' }))
       expect(screen.getByText('No one else is in the family yet.')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: '📣 Send announcement' })).toBeDisabled()
+    })
+  })
+
+  describe('reply quotes and tapping an item', () => {
+    it('shows the text a reply answered, above the reply', async () => {
+      inbox = [note({ kind: 'reply', title: 'Mia replied', body: 'Yes, after lunch', quote: 'Can I have a pet?' })]
+      renderCenter(parent)
+      const item = await card('Mia replied')
+      const quote = within(item).getByText(/You said:/)
+      expect(quote.closest('blockquote')).toHaveTextContent('↪️ You said: Can I have a pet?')
+      expect(quote.compareDocumentPosition(within(item).getByText('Yes, after lunch')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('shows no quote when there is none', async () => {
+      renderCenter()
+      const item = await card('Mia wants a star')
+      expect(within(item).queryByText(/You said:/)).not.toBeInTheDocument()
+    })
+
+    it('opens the item’s target when it is tapped', async () => {
+      const onOpen = vi.fn()
+      inbox = [note({ target: 'task:7' })]
+      render(<NotificationCenter user={mia} onOpen={onOpen} />)
+      await userEvent.click(within(await card('Mia wants a star')).getByText('Tidy room is done'))
+      expect(onOpen).toHaveBeenCalledWith('task:7')
+    })
+
+    it('opens the target from the keyboard with Enter or Space, and ignores other keys', async () => {
+      const onOpen = vi.fn()
+      inbox = [note({ target: 'requests' })]
+      render(<NotificationCenter user={mia} onOpen={onOpen} />)
+      const item = await card('Mia wants a star')
+      const tappable = within(item).getByRole('button', { name: /Mia wants a star/ })
+      expect(tappable).toHaveAttribute('tabindex', '0')
+      tappable.focus()
+      await userEvent.keyboard('{Enter}')
+      expect(onOpen).toHaveBeenLastCalledWith('requests')
+      await userEvent.keyboard(' ')
+      expect(onOpen).toHaveBeenCalledTimes(2)
+      await userEvent.keyboard('a')
+      expect(onOpen).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not open anything when the item has no target', async () => {
+      const onOpen = vi.fn()
+      inbox = [note({ target: null })]
+      render(<NotificationCenter user={mia} onOpen={onOpen} />)
+      const item = await card('Mia wants a star')
+      const text = within(item).getByText('Tidy room is done')
+      await userEvent.click(text)
+      fireEvent.keyDown(text, { key: 'Enter' })
+      expect(onOpen).not.toHaveBeenCalled()
+      expect(within(item).queryByRole('button', { name: /Mia wants a star/ })).not.toBeInTheDocument()
+    })
+
+    it('does not open anything when the page did not ask to be told', async () => {
+      inbox = [note({ target: 'task:7' })]
+      renderCenter()
+      const item = await card('Mia wants a star')
+      await userEvent.click(within(item).getByText('Tidy room is done'))
+      expect(within(item).queryByRole('button', { name: /Mia wants a star/ })).not.toBeInTheDocument()
+    })
+
+    it('does not open the item when Archive, Restore, Dismiss or the reply box are used', async () => {
+      const onOpen = vi.fn()
+      inbox = [note({ target: 'task:7', can_reply: true })]
+      render(<NotificationCenter user={mia} onOpen={onOpen} />)
+      await userEvent.click(await screen.findByRole('button', { name: '💬 Reply' }))
+      await userEvent.type(screen.getByLabelText('Your reply'), 'Ok')
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await userEvent.click(screen.getByRole('button', { name: '🗃️ Archive' }))
+      expect(archiveNotification).toHaveBeenCalledWith(1)
+      await userEvent.click(await screen.findByRole('button', { name: '🗃️ Archived' }))
+      await userEvent.click(await screen.findByRole('button', { name: '↩️ Restore' }))
+      expect(restoreNotification).toHaveBeenCalledWith(1)
+      await userEvent.click(await screen.findByRole('button', { name: '📥 Inbox' }))
+      await userEvent.click(await screen.findByRole('button', { name: '✖️ Dismiss' }))
+      expect(dismissNotification).toHaveBeenCalledWith(1)
+      expect(onOpen).not.toHaveBeenCalled()
     })
   })
 })

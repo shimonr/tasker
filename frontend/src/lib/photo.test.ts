@@ -4,6 +4,9 @@ import { centreSquare, fitPhoto, isPicture, resizePhoto } from './photo'
 vi.mock('heic2any', () => ({ default: vi.fn(async () => new Blob(['jpeg'], { type: 'image/jpeg' })) }))
 
 const picture = (name: string, type = '') => new File(['picture'], name, { type })
+/** The first bytes of a HEIC file: a box of type ftyp with the brand heic. */
+const heicBytes = [0, 0, 0, 0x1c, ...new TextEncoder().encode('ftypheic'), 0, 0, 0, 0]
+const heicPicture = (name: string, type = '') => new File([new Uint8Array(heicBytes)], name, { type })
 
 describe('centreSquare', () => {
   it('crops the longer side so the square sits in the middle', () => {
@@ -129,7 +132,7 @@ describe('HEIC pictures', () => {
   })
 
   it('converts a HEIC picture to JPEG before resizing it', async () => {
-    const heic = picture('IMG_0001.HEIC')
+    const heic = heicPicture('IMG_0001.HEIC')
     expect(await resizePhoto(heic)).toBe('data:image/jpeg;base64,CONVERTED')
     expect(heic2any).toHaveBeenCalledWith({ blob: heic, toType: 'image/jpeg', quality: 0.9 })
     expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg' }))
@@ -137,12 +140,24 @@ describe('HEIC pictures', () => {
 
   it('takes the first picture when the conversion gives several', async () => {
     vi.mocked(heic2any).mockResolvedValueOnce([new Blob(['first'], { type: 'image/jpeg' }), new Blob(['second'], { type: 'image/jpeg' })])
-    await resizePhoto(picture('burst.heic', 'image/heic'))
+    await resizePhoto(heicPicture('burst.heic', 'image/heic'))
     expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ size: 5 }))
+  })
+
+  it('recognises a HEIC picture saved with a .jpg name by its contents', async () => {
+    const mislabeled = heicPicture('IMG_0003.jpg', 'image/jpeg')
+    await resizePhoto(mislabeled)
+    expect(heic2any).toHaveBeenCalledWith({ blob: mislabeled, toType: 'image/jpeg', quality: 0.9 })
+  })
+
+  it('leaves a JPEG alone even when its name says HEIC', async () => {
+    const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])], 'photo.heic', { type: 'image/heic' })
+    await resizePhoto(jpeg)
+    expect(heic2any).not.toHaveBeenCalled()
   })
 
   it('reports a HEIC picture that cannot be converted', async () => {
     vi.mocked(heic2any).mockRejectedValueOnce(new Error('bad heic'))
-    await expect(resizePhoto(picture('broken.heic'))).rejects.toThrow("Couldn't read that picture. Try a different one.")
+    await expect(resizePhoto(heicPicture('broken.heic'))).rejects.toThrow("Couldn't read that picture. Try a different one.")
   })
 })

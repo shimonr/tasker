@@ -51,6 +51,8 @@ ADDED_COLUMNS = [
     ("users", "email_reward_requests", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("users", "email_announcements", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("users", "email_allowance", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("notifications", "quote", "TEXT"),
+    ("families", "avatar_photo", "TEXT"),
 ]
 
 

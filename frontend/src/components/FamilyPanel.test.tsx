@@ -1,11 +1,20 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createParent, deleteMember, updateMember } from '../api'
+import { createParent, deleteFamilyPhoto, deleteMember, getMe, putFamilyPhoto, updateMember } from '../api'
+import { resizePhoto } from '../lib/photo'
 import FamilyPanel, { inviteLink } from './FamilyPanel'
 import type { FamilyView, User } from '../types'
 import { leo, mia, parent } from '../test/fixtures'
 
-vi.mock('../api', () => ({ createParent: vi.fn(), updateMember: vi.fn(), deleteMember: vi.fn() }))
+vi.mock('../api', () => ({
+  createParent: vi.fn(),
+  updateMember: vi.fn(),
+  deleteMember: vi.fn(),
+  getMe: vi.fn(),
+  putFamilyPhoto: vi.fn(),
+  deleteFamilyPhoto: vi.fn(),
+}))
+vi.mock('../lib/photo', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/photo')>()), resizePhoto: vi.fn() }))
 
 /** Runs the action like the page's refreshAfter(): true on success, false on failure. */
 const run = vi.fn(async (action: () => Promise<unknown>) => {
@@ -227,3 +236,111 @@ describe('FamilyPanel', () => {
     expect(deleteMember).toHaveBeenCalledWith(unverifiedParent.id)
   })
 })
+
+describe('FamilyPanel: the family photo', () => {
+  const photoFile = new File(['pixels'], 'family.png', { type: 'image/png' })
+  const withPhoto: FamilyView = { ...family, avatar_photo: 'data:image/jpeg;base64,FAMILY' }
+  const signedIn = { ...parent, family_photo: 'data:image/jpeg;base64,RESIZED' } as User
+  const panel = (view: FamilyView, onUserChange?: (user: User) => void, onNotify = vi.fn()) => (
+    <FamilyPanel family={view} currentUserId={parent.id} run={run} onNotify={onNotify} onAddKid={vi.fn()} onUserChange={onUserChange} />
+  )
+  const photoBlock = () => screen.getByRole('region', { name: '📷 Family photo' })
+  const pictureInput = () => screen.getByLabelText('📸 Upload photo')
+
+  beforeEach(() => {
+    vi.mocked(resizePhoto).mockResolvedValue('data:image/jpeg;base64,RESIZED')
+    vi.mocked(putFamilyPhoto).mockImplementation(async (dataUrl) => ({ ...family, avatar_photo: dataUrl }))
+    vi.mocked(deleteFamilyPhoto).mockResolvedValue({ ...family, avatar_photo: null })
+    vi.mocked(getMe).mockResolvedValue(signedIn)
+  })
+
+  it('shows a 🏠 placeholder until the family has a photo, with no remove button', () => {
+    render(panel(family))
+    expect(within(photoBlock()).getByText('🏠')).toBeInTheDocument()
+    expect(photoBlock().querySelector('img')).toBeNull()
+    expect(within(photoBlock()).queryByRole('button', { name: '🗑️ Remove' })).not.toBeInTheDocument()
+  })
+
+  it('shows the family photo, with a way to remove it', () => {
+    render(panel(withPhoto))
+    expect(photoBlock().querySelector('img')).toHaveAttribute('src', 'data:image/jpeg;base64,FAMILY')
+    expect(within(photoBlock()).getByRole('button', { name: '🗑️ Remove' })).toBeInTheDocument()
+  })
+
+  it('resizes a picked photo, saves it, and refreshes the signed-in user', async () => {
+    const onUserChange = vi.fn()
+    const onNotify = vi.fn()
+    render(panel(family, onUserChange, onNotify))
+    await userEvent.upload(pictureInput(), photoFile)
+    expect(resizePhoto).toHaveBeenCalledWith(expect.any(Blob))
+    expect(putFamilyPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,RESIZED')
+    await waitFor(() => expect(onUserChange).toHaveBeenCalledWith(signedIn))
+    expect(getMe).toHaveBeenCalledTimes(1)
+    expect(onNotify).toHaveBeenCalledWith('Family photo saved! 📸')
+    expect(photoBlock().querySelector('img')).toHaveAttribute('src', 'data:image/jpeg;base64,RESIZED')
+  })
+
+  it('does not fetch the signed-in user when the page is not listening for it', async () => {
+    const onNotify = vi.fn()
+    render(panel(family, undefined, onNotify))
+    await userEvent.upload(pictureInput(), photoFile)
+    await waitFor(() => expect(onNotify).toHaveBeenCalledWith('Family photo saved! 📸'))
+    expect(getMe).not.toHaveBeenCalled()
+  })
+
+  it('refuses a file that is not a picture, and saves nothing', () => {
+    const onNotify = vi.fn()
+    render(panel(family, undefined, onNotify))
+    fireEvent.change(pictureInput(), { target: { files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })] } })
+    expect(onNotify).toHaveBeenCalledWith("That's not a picture. Pick a JPEG, PNG, WebP or HEIC photo.", 'error')
+    expect(putFamilyPhoto).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when the picker is closed without a file', () => {
+    render(panel(family))
+    fireEvent.change(pictureInput(), { target: { files: [] } })
+    expect(putFamilyPhoto).not.toHaveBeenCalled()
+  })
+
+  it('explains a failed upload and keeps the old photo', async () => {
+    vi.mocked(putFamilyPhoto).mockRejectedValueOnce(new Error('The family photo is too big.'))
+    const onUserChange = vi.fn()
+    const onNotify = vi.fn()
+    render(panel(withPhoto, onUserChange, onNotify))
+    await userEvent.upload(pictureInput(), photoFile)
+    await waitFor(() => expect(onNotify).toHaveBeenCalledWith('The family photo is too big.', 'error'))
+    expect(onUserChange).not.toHaveBeenCalled()
+    expect(photoBlock().querySelector('img')).toHaveAttribute('src', 'data:image/jpeg;base64,FAMILY')
+  })
+
+  it('removes the family photo, goes back to 🏠, and refreshes the signed-in user', async () => {
+    vi.mocked(getMe).mockResolvedValue({ ...signedIn, family_photo: null })
+    const onUserChange = vi.fn()
+    const onNotify = vi.fn()
+    render(panel(withPhoto, onUserChange, onNotify))
+    await userEvent.click(within(photoBlock()).getByRole('button', { name: '🗑️ Remove' }))
+    expect(deleteFamilyPhoto).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(onNotify).toHaveBeenCalledWith('Family photo removed. 🏠 is back!'))
+    expect(onUserChange).toHaveBeenCalledWith(expect.objectContaining({ family_photo: null }))
+    expect(within(photoBlock()).getByText('🏠')).toBeInTheDocument()
+  })
+
+  it('explains a failed removal and keeps the photo', async () => {
+    vi.mocked(deleteFamilyPhoto).mockRejectedValueOnce(new Error("Can't reach the server."))
+    const onUserChange = vi.fn()
+    const onNotify = vi.fn()
+    render(panel(withPhoto, onUserChange, onNotify))
+    await userEvent.click(within(photoBlock()).getByRole('button', { name: '🗑️ Remove' }))
+    await waitFor(() => expect(onNotify).toHaveBeenCalledWith("Can't reach the server.", 'error'))
+    expect(onUserChange).not.toHaveBeenCalled()
+    expect(photoBlock().querySelector('img')).toHaveAttribute('src', 'data:image/jpeg;base64,FAMILY')
+  })
+
+  it('shows the photo the page passes in when it changes', () => {
+    const { rerender } = render(panel(family))
+    expect(photoBlock().querySelector('img')).toBeNull()
+    rerender(panel(withPhoto))
+    expect(photoBlock().querySelector('img')).toHaveAttribute('src', 'data:image/jpeg;base64,FAMILY')
+  })
+})
+

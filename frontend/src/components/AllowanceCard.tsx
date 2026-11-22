@@ -14,10 +14,14 @@ interface AllowanceCardProps {
   /** Each kid's allowance for the current period, keyed by kid id. */
   allowances: Record<number, Allowance>
   run: (action: () => Promise<unknown>, success?: string) => Promise<boolean>
+  /** Passed to the section: a new value opens it. */
+  reveal?: number
+  /** Passed to the section: whether it starts open. */
+  defaultOpen?: boolean
 }
 
 /** Every kid's gold coin progress, plus the parent's tools: set the target and add or undo coin changes. */
-export default function AllowanceCard({ kids, allowances, run }: AllowanceCardProps) {
+export default function AllowanceCard({ kids, allowances, run, reveal, defaultOpen }: AllowanceCardProps) {
   const [targeting, setTargeting] = useState<User | null>(null)
   const [giving, setGiving] = useState<User | null>(null)
 
@@ -32,7 +36,7 @@ export default function AllowanceCard({ kids, allowances, run }: AllowanceCardPr
   const undo = (change: CoinChange) => run(() => deleteCoinChange(change.id), 'Coin change removed')
 
   return (
-    <CollapsibleSection id="parent-allowance" title="🪙 Allowance" className="card mb-6 border-sunny-200">
+    <CollapsibleSection id="parent-allowance" title="🪙 Allowance" className="card mb-6 border-sunny-200" reveal={reveal} defaultOpen={defaultOpen}>
       <p className="mb-4 text-grape-700">Every star a kid earns is one gold coin. Reach the target before the period resets to earn the allowance.</p>
       {kids.length === 0 ? (
         <p className="rounded-2xl bg-grape-50 px-4 py-3 text-grape-700">🌱 Add a kid and their gold coin allowance shows up here.</p>

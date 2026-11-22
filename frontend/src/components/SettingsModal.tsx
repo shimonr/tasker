@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { fetchNotificationSettings, saveNotificationSettings } from '../api'
+import { fetchNotificationSettings, resetFamily, saveNotificationSettings } from '../api'
 import { celebrationsEnabled, setCelebrationsEnabled } from '../lib/celebrations'
+import { refreshSeconds, setRefreshSeconds } from '../lib/autoRefresh'
 import type { EmailNotificationSettings, NotificationSettings, User } from '../types'
+import FormField from './FormField'
+import LayoutEditor from './LayoutEditor'
 import Modal from './Modal'
 import NotificationToggle from './NotificationToggle'
 import { useToast } from './Toast'
@@ -121,6 +124,94 @@ function LayoutReset() {
   )
 }
 
+const UPDATE_OPTIONS = [
+  { seconds: 0, label: 'Off' },
+  { seconds: 30, label: 'Every 30 seconds' },
+  { seconds: 60, label: 'Every minute' },
+  { seconds: 120, label: 'Every 2 minutes' },
+  { seconds: 300, label: 'Every 5 minutes' },
+]
+
+/** How often the page quietly checks for changes. It only refreshes when something has changed. */
+function UpdateChecks({ notify }: { notify: Notify }) {
+  const [seconds, setSeconds] = useState(refreshSeconds)
+
+  const change = (next: number) => {
+    setRefreshSeconds(next)
+    setSeconds(next)
+    notify(next === 0 ? 'Update checks are off.' : 'Update checks saved 🔄')
+  }
+
+  return (
+    <section className="card border-ocean-200">
+      <label htmlFor="update-checks" className="block text-2xl text-grape-900">
+        🔄 Check for updates
+      </label>
+      <p className="mt-1 text-grape-700">The app only refreshes when something has changed.</p>
+      <select id="update-checks" className="input mt-3" value={seconds} onChange={(event) => change(Number(event.target.value))}>
+        {UPDATE_OPTIONS.map((option) => (
+          <option key={option.seconds} value={option.seconds}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </section>
+  )
+}
+
+/** Opens the layout editor: which sections show, their order, and whether each one starts open. */
+function LayoutCard({ onOpen }: { onOpen: () => void }) {
+  return (
+    <section className="card border-sunny-200">
+      <h3 className="text-2xl text-grape-900">🧩 Your layout</h3>
+      <p className="mt-1 text-grape-700">Choose which sections show, their order, and whether each one starts open.</p>
+      <button type="button" className="btn-sunny btn-sm mt-3" onClick={onOpen}>
+        🧩 Layout
+      </button>
+    </section>
+  )
+}
+
+const WIPE_WARNING = 'This deletes every task, reward, request, coin, notification and announcement for this family. Your family’s people stay: parents, kids, their emails, pictures and passwords.'
+
+/** Parents only: clears the family's activity but keeps its people. It only runs once the family name is typed out exactly. */
+function StartFromScratch({ familyName, notify, onClose }: { familyName: string; notify: Notify; onClose: () => void }) {
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const matches = familyName !== '' && typed === familyName
+
+  const wipe = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!matches) return
+    setBusy(true)
+    try {
+      await resetFamily(typed)
+      notify('Everything is cleared. Let’s start fresh! 🧨')
+      window.location.reload()
+    } catch (error) {
+      notify((error as Error).message, 'error')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title="Start from scratch?" subtitle="This can’t be undone" onClose={onClose}>
+      <form className="space-y-4" onSubmit={wipe} aria-label="Start from scratch">
+        <p className="text-grape-700">{WIPE_WARNING}</p>
+        <FormField id="wipe-confirm" label={`Type ${familyName} to confirm`} autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
+        <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+          <button type="button" className="btn-ghost" onClick={onClose}>
+            Keep everything
+          </button>
+          <button type="submit" className="btn-danger" disabled={!matches || busy}>
+            {busy ? '🧨 Deleting…' : '🧨 Delete everything'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 interface SettingsModalProps {
   user: User
   onClose: () => void
@@ -132,6 +223,8 @@ interface SettingsModalProps {
  */
 export default function SettingsModal({ user, onClose }: SettingsModalProps) {
   const { toast, notify } = useToast()
+  const [starting, setStarting] = useState(false)
+  const [layoutOpen, setLayoutOpen] = useState(false)
 
   return createPortal(
     <>
@@ -141,9 +234,24 @@ export default function SettingsModal({ user, onClose }: SettingsModalProps) {
           <NotificationToggle onNotify={notify} />
           {user.role === 'parent' && <EmailSettings notify={notify} />}
           <CelebrationsSwitch notify={notify} />
+          <UpdateChecks notify={notify} />
+          <LayoutCard onOpen={() => setLayoutOpen(true)} />
           <LayoutReset />
+          {user.role === 'parent' && (
+            <section className="card border-rose-400 bg-rose-50" aria-labelledby="start-over-heading">
+              <h3 id="start-over-heading" className="text-2xl text-rose-700">
+                🧨 Start from scratch
+              </h3>
+              <p className="mt-1 text-grape-900">{WIPE_WARNING}</p>
+              <button type="button" className="btn-danger mt-4" onClick={() => setStarting(true)}>
+                🧨 Start from scratch
+              </button>
+            </section>
+          )}
         </div>
       </Modal>
+      {starting && <StartFromScratch familyName={user.family_name ?? ''} notify={notify} onClose={() => setStarting(false)} />}
+      {layoutOpen && <LayoutEditor user={user} onClose={() => setLayoutOpen(false)} />}
     </>,
     document.body,
   )

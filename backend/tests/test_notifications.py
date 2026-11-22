@@ -1,3 +1,5 @@
+import pytest
+
 from app import models
 from app.timeutil import utcnow
 from conftest import login, make_user
@@ -49,8 +51,8 @@ def test_assigning_a_mission_tells_the_kid_who_gave_it(client, family):
     task = create(client, family)
 
     [note] = inbox(client, family["kid_h"][0])
-    assert set(note) == {"id", "kind", "title", "body", "created_at", "from_name", "task_id", "reward_id", "archived", "can_reply"}
-    assert {k: note[k] for k in ("kind", "title", "body", "from_name", "task_id", "reward_id", "archived", "can_reply")} == {
+    assert set(note) == {"id", "kind", "title", "body", "created_at", "from_name", "task_id", "reward_id", "archived", "can_reply", "quote", "target"}
+    assert {k: note[k] for k in ("kind", "title", "body", "from_name", "task_id", "reward_id", "archived", "can_reply", "quote", "target")} == {
         "kind": "mission_assigned",
         "title": "New mission 🎯",
         "body": "Mom gave you: Chore",
@@ -59,6 +61,8 @@ def test_assigning_a_mission_tells_the_kid_who_gave_it(client, family):
         "reward_id": None,
         "archived": False,
         "can_reply": True,
+        "quote": None,
+        "target": f"task:{task['id']}",
     }
     assert inbox(client, family["kid_h"][1]) == []
 
@@ -276,3 +280,75 @@ def test_removing_a_kid_takes_their_inbox_with_them(client, db, family):
     kid_id = family["kids"][0]
     assert client.delete(f"/api/parent/members/{kid_id}", headers=family["parent_h"]).status_code == 200
     assert db.query(models.Notification).filter(models.Notification.recipient_id == kid_id).count() == 0
+
+
+# ---------------------------------------------------------------- replies quote what they answer
+
+
+def test_a_reply_quotes_the_note_it_answers(client, family):
+    task = approval_task(client, family)
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0])
+    note = first_note(client, family["parent_h"])
+    assert note["quote"] is None  # only replies quote
+
+    client.post(f"/api/me/notifications/{note['id']}/reply", json={"message": "Great job, Ann!"}, headers=family["parent_h"])
+
+    [reply] = [n for n in inbox(client, family["kid_h"][0]) if n["kind"] == "reply"]
+    assert (reply["body"], reply["quote"]) == ("Great job, Ann!", "Approval needed 👀: Ann finished Chore")
+
+
+def test_a_reply_quotes_only_the_body_when_the_note_has_no_title(client, db, family):
+    db.add(models.Notification(recipient_id=family["kids"][0], sender_id=family["parent"], kind="announcement", title="", body="Pizza on Friday"))
+    db.commit()
+    note = first_note(client, family["kid_h"][0])
+
+    client.post(f"/api/me/notifications/{note['id']}/reply", json={"message": "Yum"}, headers=family["kid_h"][0])
+
+    [reply] = [n for n in inbox(client, family["parent_h"]) if n["kind"] == "reply"]
+    assert reply["quote"] == "Pizza on Friday"
+
+
+# ---------------------------------------------------------------- where a notification points
+
+
+def test_notifications_point_at_the_mission_reward_or_screen_they_are_about(client, family):
+    task = approval_task(client, family)
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0])
+    client.post(f"/api/parent/tasks/{task['id']}/approve", json={"child_id": family["kids"][0]}, headers=family["parent_h"])
+    reward = client.post("/api/parent/rewards", json={"name": "Pizza night", "cost": 1}, headers=family["parent_h"]).json()
+    client.post("/api/child/suggestions", json={"title": "Wash the car"}, headers=family["kid_h"][1])
+    client.post("/api/child/reward-suggestions", json={"name": "Bike ride", "cost": 3}, headers=family["kid_h"][1])
+    make_coins_reach_target(client, family)
+    client.post(f"/api/child/rewards/{reward['id']}/redeem", headers=family["kid_h"][0])
+
+    parent_targets = {n["kind"]: n["target"] for n in inbox(client, family["parent_h"])}
+    assert parent_targets["approval_request"] == f"task:{task['id']}"
+    assert parent_targets["mission_idea"] == "suggestions"
+    assert parent_targets["reward_idea"] == "ideas"
+    assert parent_targets["reward_request"] == f"reward:{reward['id']}"
+    kid_targets = {n["kind"]: n["target"] for n in inbox(client, family["kid_h"][0])}
+    assert kid_targets["mission_assigned"] == f"task:{task['id']}"
+    assert kid_targets["approved"] == f"task:{task['id']}"
+    assert kid_targets["allowance_earned"] == "allowance"
+    assert kid_targets["coin_change"] == "coins"
+
+
+@pytest.mark.parametrize(
+    "kind, expected",
+    [
+        ("approval_request", "approvals"),
+        ("mission_idea", "suggestions"),
+        ("reward_idea", "ideas"),
+        ("reward_request", "requests"),
+        ("coin_change", "coins"),
+        ("allowance_earned", "allowance"),
+        ("reply", None),
+        ("announcement", None),
+        ("reward_decision", None),
+    ],
+)
+def test_a_notification_without_a_mission_or_reward_points_at_its_kind(client, db, family, kind, expected):
+    db.add(models.Notification(recipient_id=family["kids"][0], kind=kind, title="Hi", body="There"))
+    db.commit()
+    [note] = inbox(client, family["kid_h"][0])
+    assert note["target"] == expected

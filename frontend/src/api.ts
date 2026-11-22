@@ -124,6 +124,10 @@ export const resetPassword = (email: string, password: string) =>
   data(api.post('/admin/reset-password', { email, new_password: password }))
 
 export const fetchFamily = () => data<FamilyView>(api.get('/family'))
+export const putFamilyPhoto = (dataUrl: string) => data<FamilyView>(api.put('/parent/family/photo', { data_url: dataUrl }))
+export const deleteFamilyPhoto = () => data<FamilyView>(api.delete('/parent/family/photo'))
+/** Clears the family's tasks, rewards, requests, coins, notifications and announcements. `confirm` must be the family's exact name. */
+export const resetFamily = (confirm: string) => data<Message>(api.post('/parent/family/reset', { confirm }))
 export const fetchChildren = () => data<User[]>(api.get('/parent/children'))
 export const createChild = (child: NewChild) => data<User>(api.post('/parent/children', child))
 export const createParent = (parent: NewParent) => data<User>(api.post('/parent/parents', parent))

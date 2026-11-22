@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timezone
 from typing import Optional
 
 import jwt
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import text
@@ -97,6 +97,21 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+@app.middleware("http")
+async def etag_for_polling(request: Request, call_next):
+    """Tag each successful API read with a hash of its body. A poll that sends the tag back gets 304 when nothing changed."""
+    response = await call_next(request)
+    if request.method != "GET" or not request.url.path.startswith("/api/") or response.status_code != 200:
+        return response
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    etag = f'"{hashlib.sha256(body).hexdigest()}"'
+    headers = {key: value for key, value in response.headers.items() if key.lower() != "content-length"}
+    headers.update({"ETag": etag, "Cache-Control": "no-cache"})
+    if etag in [tag.strip() for tag in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, status_code=200, headers=headers)
 
 
 def not_found(detail: str = "Task not found") -> HTTPException:
@@ -361,9 +376,11 @@ def resend_verification(body: schemas.EmailRequest, background: BackgroundTasks,
     return {"message": "If that account needs confirming, a new link is on its way."}
 
 
-@app.get("/api/me", response_model=schemas.UserRead)
+@app.get("/api/me", response_model=schemas.MeRead)
 def read_current_user(current_user: models.User = Depends(deps.get_current_user)):
-    return current_user
+    me = schemas.MeRead.model_validate(current_user)
+    me.family_photo = current_user.family.avatar_photo if current_user.family else None
+    return me
 
 
 @app.put("/api/me/photo", response_model=schemas.UserRead)
@@ -412,12 +429,44 @@ def update_profile(background: BackgroundTasks, profile: schemas.ProfileUpdate, 
 # ---------------------------------------------------------------- family
 
 
+def family_view(db: Session, family: models.Family) -> dict:
+    return {
+        "id": family.id,
+        "name": family.name,
+        "invite_code": family.invite_code,
+        "avatar_photo": family.avatar_photo,
+        "members": crud.family_members(db, family.id),
+    }
+
+
 @app.get("/api/family", response_model=schemas.FamilyView)
 def read_family(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return family_view(db, crud.get_family(db, current_user.family_id))
+
+
+@app.put("/api/parent/family/photo", response_model=schemas.FamilyView)
+def upload_family_photo(body: schemas.PhotoUpload, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     family = crud.get_family(db, current_user.family_id)
-    return {"id": family.id, "name": family.name, "invite_code": family.invite_code, "members": crud.family_members(db, family.id)}
+    family.avatar_photo = body.data_url
+    db.commit()
+    return family_view(db, family)
 
 
+@app.delete("/api/parent/family/photo", response_model=schemas.FamilyView)
+def remove_family_photo(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    family = crud.get_family(db, current_user.family_id)
+    family.avatar_photo = None
+    db.commit()
+    return family_view(db, family)
+
+
+@app.post("/api/parent/family/reset", response_model=schemas.Message)
+def reset_family(body: schemas.FamilyReset, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    family = crud.get_family(db, current_user.family_id)
+    if body.confirm != family.name:
+        raise HTTPException(status_code=400, detail="Type the family name exactly to reset it.")
+    crud.reset_family(db, family)
+    return {"message": "Family reset. Missions, rewards, stars, coins, ideas and announcements are cleared."}
 
 
 # ---------------------------------------------------------------- admin
@@ -749,12 +798,12 @@ def get_child_stats(current_user: models.User = Depends(Child), db: Session = De
 def complete_task(task_id: int, background: BackgroundTasks, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
     task = visible_task(db, task_id, current_user)
     assignment = next(a for a in task.assignments if a.child_id == current_user.id)
+    if task.task_type == models.TaskType.rotating and not assignment.is_active:
+        raise HTTPException(status_code=400, detail="This task is not active for you yet")
     if assignment.completed:
         return {"message": "Task already completed"}
     if task.task_type == models.TaskType.recurring:
         raise HTTPException(status_code=400, detail="Complete today's occurrence of a recurring task instead")
-    if task.task_type == models.TaskType.rotating and not assignment.is_active:
-        raise HTTPException(status_code=400, detail="This task is not active for you yet")
     if task.requires_approval:
         if assignment.awaiting_approval:
             return {"message": "Already waiting for your parent to approve"}
@@ -1071,7 +1120,8 @@ def reply_to_notification(notification_id: int, body: schemas.ReplyIn, current_u
     notification = owned_notification(db, notification_id, current_user)
     if not notification.can_reply:
         raise HTTPException(status_code=400, detail="There is nobody to reply to")
-    crud.notify(db, [notification.sender_id], "reply", "Reply 💬", body.message, sender_id=current_user.id)
+    quote = f"{notification.title}: {notification.body}" if notification.title else notification.body
+    crud.notify(db, [notification.sender_id], "reply", "Reply 💬", body.message, sender_id=current_user.id, quote=quote)
     return {"message": "Reply sent"}
 
 

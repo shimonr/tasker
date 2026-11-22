@@ -14,7 +14,7 @@ export default function RedemptionList({ redemptions, emptyText, onFulfill }: Re
   return (
     <ul className="space-y-3" aria-label={onFulfill ? 'Reward requests' : 'My rewards'}>
       {redemptions.map((redemption) => (
-        <li key={redemption.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-grape-50/60 px-4 py-3">
+        <li key={redemption.id} id={`redemption-${redemption.id}`} className="flex scroll-mt-24 flex-wrap items-center gap-3 rounded-2xl bg-grape-50/60 px-4 py-3">
           <span className="text-2xl" aria-hidden="true">
             {redemption.reward_emoji || '🎁'}
           </span>
@@ -32,14 +32,20 @@ export default function RedemptionList({ redemptions, emptyText, onFulfill }: Re
               </span>
             )}
           </div>
-          {onFulfill &&
-            (redemption.status === 'fulfilled' ? (
-              <span className="chip bg-leaf-100 text-leaf-600">🎉 Handed over</span>
-            ) : (
-              <button type="button" className="btn-success btn-sm" onClick={() => onFulfill(redemption.id)}>
-                ✅ Fulfill
-              </button>
-            ))}
+          {onFulfill && (
+            <div className="flex shrink-0 items-center gap-2">
+              {redemption.status === 'fulfilled' ? (
+                <span className="chip bg-leaf-100 text-leaf-600">🎉 Fulfilled</span>
+              ) : (
+                <>
+                  <span className="chip bg-sunny-100 text-sunny-500">⏳ Waiting</span>
+                  <button type="button" className="btn-success btn-sm" onClick={() => onFulfill(redemption.id)}>
+                    ✅ Fulfill
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </li>
       ))}
     </ul>

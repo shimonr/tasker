@@ -32,10 +32,14 @@ import SuggestRewardForm from '../components/SuggestRewardForm'
 import TaskCard from '../components/TaskCard'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
+import ViewToggle, { type ViewMode } from '../components/ViewToggle'
 import { takeAllowanceCelebration } from '../lib/allowance'
 import { takeNewBadges } from '../lib/badges'
+import { useAutoRefresh } from '../lib/autoRefresh'
 import { celebrationsEnabled } from '../lib/celebrations'
-import { currentOccurrence, userName } from '../lib/tasks'
+import { layoutSections } from '../lib/layout'
+import { countMissions, filterMissions, isMissionDone, MISSION_FILTERS, MISSION_STATUSES, openTargetFor, type MissionFilter, type MissionStatus } from '../lib/missionStatus'
+import { todayInput, userName } from '../lib/tasks'
 
 interface ChildDashboardProps {
   user: User
@@ -70,6 +74,15 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const [badgeQueue, setBadgeQueue] = useState<Badge[]>([])
   /** The allowance period just unlocked, shown once it is earned. */
   const [unlocked, setUnlocked] = useState<Allowance | null>(null)
+  /** The mission filter: set by a status button or a notification. */
+  const [missionFilter, setMissionFilter] = useState<MissionFilter>('all')
+  const [missionsView, setMissionsView] = useState<ViewMode>(() => (localStorage.getItem('kid-missions-view') === 'list' ? 'list' : 'cards'))
+  /** Opens a section. `n` changes on every tap, so a section that was closed opens again. */
+  const [reveal, setReveal] = useState<{ id: string; n: number } | null>(null)
+  /** Scrolls to a section once it is on the page. */
+  const [jump, setJump] = useState<{ id: string; n: number } | null>(null)
+  /** The mission a notification opened: it scrolls into view and flashes. */
+  const [flash, setFlash] = useState<{ taskId: number; n: number } | null>(null)
   const { toast, attempt } = useToast()
 
   const load = useCallback(async () => {
@@ -95,6 +108,42 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
     attempt(load)
   }, [attempt, load])
 
+  useAutoRefresh(['/child/tasks', '/child/rewards', '/child/redemptions', '/child/stats', '/child/allowance', '/me/notifications'], load)
+
+  useEffect(() => {
+    if (jump) document.getElementById(jump.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [jump])
+
+  /** Opens a section and scrolls to it. Its heading is always on the page, so the scroll does not wait for the body. */
+  const showSection = (sectionId: string) => {
+    setReveal((current) => ({ id: sectionId, n: (current?.n ?? 0) + 1 }))
+    setJump((current) => ({ id: sectionId, n: (current?.n ?? 0) + 1 }))
+  }
+
+  /** A status button: shows the missions with that status, in the missions section. */
+  const showStatus = (status: MissionStatus) => {
+    setMissionFilter(status)
+    showSection('kid-missions')
+  }
+
+  /** A notification tap. One mission card is shown in full and flashes; a section opens. Unknown targets do nothing. */
+  const openTarget = (target: string | null) => {
+    const found = openTargetFor(target)
+    if (!found) return
+    if (found.kind === 'section') return showSection(found.sectionId)
+    if (!tasks.some((task) => task.id === found.taskId)) return
+    setMissionFilter('all')
+    setReveal((current) => ({ id: 'kid-missions', n: (current?.n ?? 0) + 1 }))
+    setFlash((current) => ({ taskId: found.taskId, n: (current?.n ?? 0) + 1 }))
+  }
+
+  const chooseView = (view: ViewMode) => {
+    setMissionsView(view)
+    localStorage.setItem('kid-missions-view', view)
+  }
+
+  const revealFor = (sectionId: string) => (reveal?.id === sectionId ? reveal.n : undefined)
+
   /** Tasks that need a grown-up's yes just say so, and do not celebrate yet. */
   const finish = async (action: () => Promise<unknown>, needsApproval: boolean) => {
     const done = await attempt(() => action().then(load), needsApproval ? 'Sent to your parent to approve 📬' : 'Awesome job! You earned stars ⭐')
@@ -118,26 +167,16 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
       setEditingProfile(false)
     }, 'Looking good! ✨')
 
-  const isDone = (task: Task) =>
-    task.task_type === 'recurring'
-      ? currentOccurrence(task)?.status === 'completed'
-      : Boolean(task.assignments.find((a) => a.child_id === user.id)?.completed)
-  const doneCount = tasks.filter(isDone).length
+  const today = todayInput()
+  const doneCount = tasks.filter((task) => isMissionDone(task, user.id)).length
+  const counts = countMissions(tasks, user.id, today)
+  const missions = filterMissions([...tasks].sort((a, b) => Number(isMissionDone(a, user.id)) - Number(isMissionDone(b, user.id))), user.id, missionFilter, today)
 
   return (
     <div className="mx-auto max-w-5xl px-4 pb-16">
       <Navbar user={user} onLogout={onLogout} />
       {toast}
       {celebrations > 0 && <Confetti key={celebrations} />}
-
-      {allowance && (
-        <>
-          <CoinProgress allowance={allowance} viewer="kid" />
-          <CollapsibleSection id="kid-coins" title="🪙 Coin changes this period" className="card mb-8 border-leaf-200">
-            <CoinChangeList changes={allowance.changes} />
-          </CollapsibleSection>
-        </>
-      )}
 
       <section className="card mb-8 border-sunny-200 bg-gradient-to-br from-sunny-100 via-white to-bubble-50">
         <div className="flex items-center gap-4">
@@ -186,48 +225,119 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
             </div>
           </div>
         )}
+        <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {MISSION_STATUSES.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              className="btn-ghost btn-sm w-full justify-between"
+              title={`Show ${label} missions`}
+              aria-label={`${label}: ${counts[key]}`}
+              onClick={() => showStatus(key)}
+            >
+              <span>{label}</span>
+              <span className="chip bg-white text-grape-900 shadow-chunky" aria-hidden="true">
+                {counts[key]}
+              </span>
+            </button>
+          ))}
+        </div>
       </section>
 
-      <NotificationCenter user={user} />
-
-      {loaded && (
-        <CollapsibleSection id="kid-missions" title="📋 My missions" className="">
-          <TaskSections
-            tasks={[...tasks].sort((a, b) => Number(isDone(a)) - Number(isDone(b)))}
-            empty={<>🎈 No tasks right now. Go play!</>}
-            renderTask={(task) => (
-              <TaskCard
-                key={task.id}
-                task={task}
-                viewer="child"
-                childId={user.id}
-                onComplete={(taskId) => finish(() => completeTask(taskId), task.requires_approval)}
-                onCompleteOccurrence={(occurrenceId) => finish(() => completeOccurrence(occurrenceId), task.requires_approval)}
-                onStart={(taskId) => attempt(() => updateTaskStatus(taskId, 'in_progress').then(load), "Go go go! 🚀")}
-              />
-            )}
-          />
-        </CollapsibleSection>
-      )}
-
-      <CollapsibleSection id="kid-shop" title="🛍️ Reward shop" className="card mt-8 border-sunny-200">
-        <p className="mb-4 text-grape-700">You have ⭐ {stats.balance} to spend.</p>
-        <RewardShop rewards={rewards} balance={stats.balance} onRedeem={redeem} />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="kid-suggest" title="💡 Reward ideas" className="card mt-8 border-sunny-200">
-        <button type="button" className="btn-sunny btn-sm" onClick={() => setSuggestingReward(true)}>
-          💡 Suggest a reward
-        </button>
-      </CollapsibleSection>
-
-      <CollapsibleSection id="kid-badges" title="🏅 My badges" className="card mt-8 border-grape-100">
-        <BadgeGrid badges={stats.badges} />
-      </CollapsibleSection>
-
-      <CollapsibleSection id="kid-rewards" title="🎁 My rewards" className="card mt-8 border-bubble-200">
-        <RedemptionList redemptions={redemptions} emptyText="Nothing yet. Save up your stars and pick a treat! ⭐" />
-      </CollapsibleSection>
+      {layoutSections('kid', [
+        {
+          id: 'kid-gold',
+          render: (open) =>
+            allowance && (
+              <CollapsibleSection id="kid-gold" title="🪙 Gold coins" className="mb-8 scroll-mt-24" defaultOpen={open} reveal={revealFor('kid-gold')}>
+                <div className="space-y-4">
+                  <CoinProgress allowance={allowance} viewer="kid" />
+                  <CoinChangeList changes={allowance.changes} />
+                </div>
+              </CollapsibleSection>
+            ),
+        },
+        {
+          id: 'kid-notifications',
+          render: (open) => <NotificationCenter id="kid-notifications" user={user} onOpen={openTarget} defaultOpen={open} />,
+        },
+        {
+          id: 'kid-missions',
+          render: (open) =>
+            loaded && (
+              <CollapsibleSection id="kid-missions" title="📋 My missions" className="scroll-mt-24" defaultOpen={open} reveal={revealFor('kid-missions')}>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div role="group" aria-label="Show missions" className="flex flex-wrap gap-2">
+                    {MISSION_FILTERS.map(({ key, label }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={missionFilter === key}
+                        onClick={() => setMissionFilter(key)}
+                        className={`${missionFilter === key ? 'btn-primary' : 'btn-ghost'} btn-sm`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <ViewToggle value={missionsView} onChange={chooseView} />
+                </div>
+                <TaskSections
+                  tasks={missions}
+                  empty={missionFilter === 'all' ? <>🎈 No tasks right now. Go play!</> : <>Nothing here right now. Try another one! 🎈</>}
+                  renderTask={(task) => (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
+                      variant={missionsView === 'list' ? 'list' : 'card'}
+                      viewer="child"
+                      childId={user.id}
+                      flash={flash?.taskId === task.id ? flash.n : undefined}
+                      onComplete={(taskId) => finish(() => completeTask(taskId), task.requires_approval)}
+                      onCompleteOccurrence={(occurrenceId) => finish(() => completeOccurrence(occurrenceId), task.requires_approval)}
+                      onStart={(taskId) => attempt(() => updateTaskStatus(taskId, 'in_progress').then(load), "Go go go! 🚀")}
+                    />
+                  )}
+                />
+              </CollapsibleSection>
+            ),
+        },
+        {
+          id: 'kid-shop',
+          render: (open) => (
+            <CollapsibleSection id="kid-shop" title="🛍️ Reward shop" className="card mt-8 scroll-mt-24 border-sunny-200" defaultOpen={open}>
+              <p className="mb-4 text-grape-700">You have ⭐ {stats.balance} to spend.</p>
+              <RewardShop rewards={rewards} balance={stats.balance} onRedeem={redeem} />
+            </CollapsibleSection>
+          ),
+        },
+        {
+          id: 'kid-suggest',
+          render: (open) => (
+            <CollapsibleSection id="kid-suggest" title="💡 Reward ideas" className="card mt-8 scroll-mt-24 border-sunny-200" defaultOpen={open} reveal={revealFor('kid-suggest')}>
+              <button type="button" className="btn-sunny btn-sm" onClick={() => setSuggestingReward(true)}>
+                💡 Suggest a reward
+              </button>
+            </CollapsibleSection>
+          ),
+        },
+        {
+          id: 'kid-badges',
+          render: (open) => (
+            <CollapsibleSection id="kid-badges" title="🏅 My badges" className="card mt-8 border-grape-100" defaultOpen={open}>
+              <BadgeGrid badges={stats.badges} />
+            </CollapsibleSection>
+          ),
+        },
+        {
+          id: 'kid-rewards',
+          render: (open) => (
+            <CollapsibleSection id="kid-rewards" title="🎁 My rewards" className="card mt-8 scroll-mt-24 border-bubble-200" defaultOpen={open} reveal={revealFor('kid-rewards')}>
+              <RedemptionList redemptions={redemptions} emptyText="Nothing yet. Save up your stars and pick a treat! ⭐" />
+            </CollapsibleSection>
+          ),
+        },
+      ])}
 
       {editingProfile && (
         <Modal title="My look" subtitle="Make it yours" onClose={() => setEditingProfile(false)}>

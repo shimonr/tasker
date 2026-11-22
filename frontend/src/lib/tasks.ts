@@ -48,13 +48,12 @@ export const groupTasks = (tasks: Task[]) =>
 /** The backend returns occurrences newest first; the first one is the current period. */
 export const currentOccurrence = (task: Task): Occurrence | undefined => task.occurrences[0]
 
-/** On a turn-taking mission: the kid who has the turn now, and the kid after them who has not had a turn yet this round. */
+/** On a turn-taking mission: the kid who has the turn now, and the kid after them in rotation order, which is who the next pass hands it to. */
 export const turnsFor = (task: Task): { now?: Assignment; next?: Assignment } => {
   const order = [...task.assignments].sort((a, b) => (a.rotation_order ?? 0) - (b.rotation_order ?? 0))
   const now = order.find((a) => a.is_active)
   if (!now) return {}
-  const after = order.indexOf(now)
-  const next = [...order.slice(after + 1), ...order.slice(0, after)].find((a) => !a.completed)
+  const next = order.length > 1 ? order[(order.indexOf(now) + 1) % order.length] : undefined
   return { now, next }
 }
 
@@ -169,13 +168,17 @@ export const pendingApprovals = (tasks: Task[], kids: User[]): PendingApproval[]
           })),
   )
 
-/** A kid's own status on a mission. "waiting" is a job a kid finished that a grown-up still has to approve. */
-export type TicketStatus = TaskStatus | 'waiting'
+/**
+ * A kid's own status on a mission. "waiting" is a job a kid finished that a grown-up still has to approve.
+ * "turn" is a kid on a turn-taking mission who is not up right now.
+ */
+export type TicketStatus = TaskStatus | 'waiting' | 'turn'
 
 export const TICKET_STATUS: Record<TicketStatus, { label: string; emoji: string; className: string }> = {
   pending: { label: 'To do', emoji: '📌', className: STATUS.pending.className },
   in_progress: { label: 'Working on it', emoji: '🚀', className: STATUS.in_progress.className },
   waiting: { label: 'Waiting for your OK', emoji: '⏳', className: 'bg-sunny-100 text-sunny-500 ring-sunny-200' },
+  turn: { label: 'Waiting for their turn', emoji: '⏸️', className: 'bg-grape-50 text-grape-700 ring-grape-200' },
   completed: { label: 'Done', emoji: '✅', className: STATUS.completed.className },
   failed: { label: 'Missed', emoji: '😕', className: STATUS.failed.className },
 }
@@ -202,11 +205,12 @@ export const ticketsFor = (task: Task, kids: User[]): Ticket[] => {
     return task.assignments.map((a): Ticket => {
       const who = nameFor(a.child_id, kids)
       const key = `task-${task.id}-${a.child_id}`
-      // A finished kid is done; a kid who asked for a yes waits; otherwise the mission's own status applies to them.
+      // A finished kid is done; a kid who asked for a yes waits; a kid who is not up waits for their turn; otherwise the mission's own status applies to them.
       if (a.completed && !rotating) return { key, childId: a.child_id, who, status: 'completed' }
       if (a.awaiting_approval) {
         return { key, childId: a.child_id, who, status: 'waiting', approval: { kind: 'task', key, who, title: task.title, taskId: task.id, childId: a.child_id } }
       }
+      if (rotating && !a.is_active) return { key, childId: a.child_id, who, status: 'turn' }
       return { key, childId: a.child_id, who, status: missionStatus }
     })
   }

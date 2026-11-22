@@ -294,6 +294,103 @@ def test_advance_rejects_non_rotating_tasks(client, family):
     assert response.status_code == 400
 
 
+def inbox_kinds(client, headers):
+    """(kind, title, body) of every notification in the inbox, newest first."""
+    return [(n["kind"], n["title"], n["body"]) for n in client.get("/api/me/notifications", headers=headers).json()]
+
+
+def turn_states(task):
+    """child id -> (is_active, completed), as the parent sees each assignment."""
+    return {a["child_id"]: (a["is_active"], a["completed"]) for a in task["assignments"]}
+
+
+def advance(client, family, task_id):
+    response = client.post(f"/api/parent/tasks/{task_id}/advance", headers=family["parent_h"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_creating_a_turn_task_gives_the_turn_to_the_first_id_and_tells_only_that_child(client, family, sent_emails):
+    ann, ben, cat = family["kids"]
+    task = create(client, family, task_type="rotating", assignee_ids=[ben, ann, cat])
+
+    assert turn_states(task) == {ben: (True, False), ann: (False, False), cat: (False, False)}
+    assert {a["child_id"]: a["rotation_order"] for a in task["assignments"]} == {ben: 0, ann: 1, cat: 2}
+    assert inbox_kinds(client, family["kid_h"][0]) == []
+    assert inbox_kinds(client, family["kid_h"][2]) == []
+    assert inbox_kinds(client, family["kid_h"][1]) == [("your_turn", "It's your turn! 🔄", "Chore")]
+    assert sent_emails == [("send_task_assigned", ("ben@example.com", "Ben", "Chore", "Mom", True))]
+
+
+def test_advance_right_after_creation_passes_the_turn_on_and_closes_the_starters_part(client, family):
+    ann, ben, cat = family["kids"]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben, cat])
+
+    advanced = advance(client, family, task["id"])
+
+    assert advanced["status"] == "pending"
+    assert turn_states(advanced) == {ann: (False, True), ben: (True, False), cat: (False, False)}
+    assert inbox_kinds(client, family["kid_h"][1]) == [("your_turn", "It's your turn! 🔄", "Chore")]
+    assert inbox_kinds(client, family["kid_h"][0]) == [("your_turn", "It's your turn! 🔄", "Chore")]
+    assert child_titles(client, family["kid_h"][0]) == []
+    assert child_titles(client, family["kid_h"][1]) == ["Chore"]
+
+
+def test_turns_go_two_full_rounds_by_completing_and_by_advancing(client, family):
+    kids = family["kids"]
+    task = create(client, family, task_type="rotating", assignee_ids=kids)
+    turns_given = {kid: 0 for kid in kids}
+    turns_given[kids[0]] = 1  # the creation turn
+    holder = 0
+    for step in ["complete", "advance"] * 3:
+        assert active_child(current_task(client, family, task["id"])) == [kids[holder]]
+        if step == "complete":
+            assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][holder]).status_code == 200
+        else:
+            advance(client, family, task["id"])
+        following = (holder + 1) % 3
+        turns_given[kids[following]] += 1
+
+        listed = current_task(client, family, task["id"])
+        assert listed["status"] == "pending"
+        assert active_child(listed) == [kids[following]]
+        assert turn_states(listed)[kids[holder]] == (False, True)
+        assert turn_states(listed)[kids[following]] == (True, False)
+        assert inbox_kinds(client, family["kid_h"][following]).count(("your_turn", "It's your turn! 🔄", "Chore")) == turns_given[kids[following]]
+        # The child whose turn just ended is not active any more, so cannot finish the task.
+        assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][holder]).status_code == 400
+        holder = following
+
+    assert turn_states(current_task(client, family, task["id"])) == {kids[0]: (True, False), kids[1]: (False, True), kids[2]: (False, True)}
+    assert turns_given == {kids[0]: 3, kids[1]: 2, kids[2]: 2}  # ann: creation, then two more handovers to her
+
+
+def test_advance_and_completion_keep_working_after_an_approval(client, family):
+    ann, ben, cat = family["kids"]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben, cat], requires_approval=True)
+    assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0]).json()["message"].startswith("Sent")
+    approved = client.post(f"/api/parent/tasks/{task['id']}/approve", json={"child_id": ann}, headers=family["parent_h"]).json()
+    assert turn_states(approved) == {ann: (False, True), ben: (True, False), cat: (False, False)}
+
+    advanced = advance(client, family, task["id"])
+
+    assert turn_states(advanced) == {ann: (False, True), ben: (False, True), cat: (True, False)}
+    assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0]).status_code == 400
+    assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][2]).json()["message"].startswith("Sent")
+
+
+def test_a_child_who_is_not_holding_the_turn_cannot_complete_the_task(client, family):
+    ann, ben = family["kids"][:2]
+    task = create(client, family, task_type="rotating", assignee_ids=[ann, ben])
+    assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][1]).status_code == 400
+
+    client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0])
+    assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][0]).status_code == 400
+    assert client.post(f"/api/child/tasks/{task['id']}/complete", headers=family["kid_h"][1]).status_code == 200
+    assert child_titles(client, family["kid_h"][0]) == ["Chore"]
+    assert child_titles(client, family["kid_h"][1]) == []
+
+
 # ---------------------------------------------------------------- completing ad-hoc tasks
 
 

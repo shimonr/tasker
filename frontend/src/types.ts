@@ -13,6 +13,8 @@ export interface User {
   avatar?: string | null
   /** A profile photo as a data URL; when set, it replaces the emoji avatar. */
   avatar_photo?: string | null
+  /** The family's picture as a data URL, shown in the top bar in place of the 🎈. */
+  family_photo?: string | null
   color?: string | null
   email_verified: boolean
 }
@@ -58,6 +60,8 @@ export interface FamilyView {
   name: string
   invite_code: string
   members: User[]
+  /** The family's picture as a data URL, or null for the 🏠 placeholder. */
+  avatar_photo?: string | null
 }
 
 export interface FamilySummary {
@@ -388,6 +392,10 @@ export interface Notification {
   archived: boolean
   /** True when the sender can get a reply (a kid's idea, a grown-up's question). */
   can_reply: boolean
+  /** On a reply notification: the text it responded to. */
+  quote?: string | null
+  /** Where tapping the item goes: "task:<id>", "reward:<id>", "requests", "ideas", "suggestions", "approvals", "coins", "allowance", or null. */
+  target?: string | null
 }
 
 /** Email messages a parent can switch on or off. */

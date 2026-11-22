@@ -251,6 +251,22 @@ def assign_orphan_families(db: Session) -> None:
         db.commit()
 
 
+def reset_family(db: Session, family: models.Family) -> None:
+    """Clear what the family has built up. Its people (accounts, emails, avatars, passwords), its name and its photo stay."""
+    member_ids = [member.id for member in family.members]
+    for task in db.query(models.Task).join(models.User, models.Task.created_by == models.User.id).filter(models.User.family_id == family.id).all():
+        db.delete(task)  # assignments, occurrences and history go with it
+    db.query(models.Notification).filter(models.Notification.recipient_id.in_(member_ids)).delete()
+    db.query(models.CompletionEvent).filter(models.CompletionEvent.child_id.in_(member_ids)).delete()
+    db.query(models.CoinChange).filter(models.CoinChange.child_id.in_(member_ids)).delete()
+    db.query(models.Redemption).filter(models.Redemption.child_id.in_(member_ids)).delete()
+    db.query(models.Reward).filter(models.Reward.family_id == family.id).delete()
+    db.query(models.TaskSuggestion).filter(models.TaskSuggestion.family_id == family.id).delete()
+    db.query(models.RewardSuggestion).filter(models.RewardSuggestion.family_id == family.id).delete()
+    db.query(models.Announcement).filter(models.Announcement.family_id == family.id).delete()
+    db.commit()
+
+
 # ---------------------------------------------------------------- tasks
 
 
@@ -455,6 +471,8 @@ def _hand_turn(db: Session, task: models.Task, current: Optional[models.TaskAssi
     following = _next_in_rotation(_rotation(task), current)
     for assignment in task.assignments:
         assignment.is_active = assignment is following
+    if current is not None:  # the turn ends here, whether the child finished it or the parent moved it on
+        current.completed, current.completed_at = True, current.completed_at or utcnow()
     following.completed, following.completed_at = False, None
     task.status = models.TaskStatus.pending
     _record(db, task, "turn_passed", child_id=current.child_id if current else None, note=f"{display_name(following.child)}'s turn now")
@@ -840,6 +858,7 @@ def notify(
     sender_id: Optional[int] = None,
     task_id: Optional[int] = None,
     reward_id: Optional[int] = None,
+    quote: Optional[str] = None,
 ) -> None:
     """Put one notification in each recipient's inbox, then commit."""
     for recipient_id in recipient_ids:
@@ -852,6 +871,7 @@ def notify(
                 body=body[:1000],
                 task_id=task_id,
                 reward_id=reward_id,
+                quote=quote,
             )
         )
     db.commit()

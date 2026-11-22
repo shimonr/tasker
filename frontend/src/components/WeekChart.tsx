@@ -10,12 +10,14 @@ interface WeekChartProps {
   version: number
   /** Tapping a mission in the week opens it in the mission list. */
   onOpenMission: (taskId: number) => void
+  /** Passed to the section: whether it starts open. */
+  defaultOpen?: boolean
 }
 
 const DAY = { weekday: 'short', month: 'short', day: 'numeric' } as const
 
 /** Seven day columns for the week, one row per day when printed. Print CSS prints only this section as a week sheet. */
-export default function WeekChart({ version, onOpenMission }: WeekChartProps) {
+export default function WeekChart({ version, onOpenMission, defaultOpen }: WeekChartProps) {
   const [week, setWeek] = useState<WeekView | null>(null)
   const [start, setStart] = useState<string | undefined>(undefined)
   const [error, setError] = useState('')
@@ -33,7 +35,7 @@ export default function WeekChart({ version, onOpenMission }: WeekChartProps) {
   }, [start, version])
 
   return (
-    <CollapsibleSection id="parent-week" title="📅 Week at a glance" className="card mb-6 border-ocean-200">
+    <CollapsibleSection id="parent-week" title="📅 Week at a glance" className="card mb-6 border-ocean-200" defaultOpen={defaultOpen}>
       <div id="week-chart">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>

@@ -1,11 +1,11 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { fetchNotificationSettings, saveNotificationSettings } from '../api'
+import { fetchNotificationSettings, resetFamily, saveNotificationSettings } from '../api'
 import type { NotificationSettings, User } from '../types'
 import { admin, mia, parent } from '../test/fixtures'
 import SettingsModal from './SettingsModal'
 
-vi.mock('../api', () => ({ fetchNotificationSettings: vi.fn(), saveNotificationSettings: vi.fn() }))
+vi.mock('../api', () => ({ fetchNotificationSettings: vi.fn(), saveNotificationSettings: vi.fn(), resetFamily: vi.fn() }))
 // The phone switch has its own tests; here it only has to be there and report back.
 vi.mock('./NotificationToggle', async () => {
   const { createElement } = await import('react')
@@ -27,6 +27,7 @@ const renderModal = (user: User = parent) => {
 const dialog = () => screen.getByRole('dialog', { name: 'Settings' })
 const emailBox = (label: string) => within(dialog()).getByRole('checkbox', { name: label })
 const celebrations = () => within(dialog()).getByRole('switch', { name: /Celebrations/ })
+const riveras: User = { ...parent, family_name: 'The Riveras' }
 
 describe('SettingsModal', () => {
   beforeEach(() => {
@@ -149,5 +150,145 @@ describe('SettingsModal', () => {
     const { container } = render(<SettingsModal user={mia} onClose={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
     expect(document.body).toContainElement(dialog())
+  })
+
+  describe('checking for updates', () => {
+    const picker = () => within(dialog()).getByRole('combobox', { name: '🔄 Check for updates' })
+
+    it('defaults to every 2 minutes, and says it only refreshes when something has changed', () => {
+      renderModal(mia)
+      expect(picker()).toHaveValue('120')
+      expect(within(dialog()).getByText('The app only refreshes when something has changed.')).toBeInTheDocument()
+    })
+
+    it('saves the chosen interval and says so, and Off stops the checks', async () => {
+      renderModal(mia)
+      await userEvent.selectOptions(picker(), '30')
+      expect(localStorage.getItem('refresh-seconds')).toBe('30')
+      expect(await screen.findByRole('status')).toHaveTextContent('Update checks saved 🔄')
+      await userEvent.selectOptions(picker(), 'Off')
+      expect(localStorage.getItem('refresh-seconds')).toBe('0')
+      expect(screen.getByRole('status')).toHaveTextContent('Update checks are off.')
+    })
+
+    it('starts from the interval saved on this device', () => {
+      localStorage.setItem('refresh-seconds', '300')
+      renderModal(mia)
+      expect(picker()).toHaveValue('300')
+    })
+  })
+
+  it('opens the layout editor from its own card, for everyone', async () => {
+    renderModal(mia)
+    await userEvent.click(within(dialog()).getByRole('button', { name: '🧩 Layout' }))
+    const layout = screen.getByRole('dialog', { name: '🧩 Layout' })
+    expect(within(layout).getByRole('list', { name: 'Sections in order' })).toBeInTheDocument()
+    await userEvent.click(within(layout).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog', { name: '🧩 Layout' })).not.toBeInTheDocument()
+    expect(dialog()).toBeInTheDocument()
+  })
+
+  describe('start from scratch', () => {
+    const { location } = window
+    const reload = vi.fn()
+    const startButton = () => within(dialog()).getByRole('button', { name: '🧨 Start from scratch' })
+    const confirmDialog = () => screen.getByRole('dialog', { name: 'Start from scratch?' })
+    const nameBox = () => within(confirmDialog()).getByRole('textbox')
+    const deleteButton = () => within(confirmDialog()).getByRole('button', { name: /Delete everything|Deleting/ })
+
+    beforeEach(() => {
+      vi.mocked(resetFamily).mockResolvedValue({ message: 'Cleared' })
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...location, reload } })
+    })
+
+    afterEach(() => Object.defineProperty(window, 'location', { configurable: true, value: location }))
+
+    it('explains what is deleted and what stays, to parents', () => {
+      renderModal(riveras)
+      expect(within(dialog()).getByRole('heading', { name: '🧨 Start from scratch' })).toBeInTheDocument()
+      expect(within(dialog()).getByText(/This deletes every task, reward, request, coin, notification and announcement for this family/)).toHaveTextContent(
+        'Your family’s people stay: parents, kids, their emails, pictures and passwords.',
+      )
+      expect(startButton()).toHaveClass('btn-danger')
+    })
+
+    it.each([
+      ['a kid', mia],
+      ['an admin', admin],
+    ])('is hidden from %s', (_, user) => {
+      renderModal(user)
+      expect(within(dialog()).queryByRole('button', { name: '🧨 Start from scratch' })).not.toBeInTheDocument()
+      expect(within(dialog()).queryByText(/This deletes every task/)).not.toBeInTheDocument()
+    })
+
+    it('keeps delete disabled until the family name is typed exactly', async () => {
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      expect(deleteButton()).toBeDisabled()
+      await userEvent.type(nameBox(), 'The Rivera')
+      expect(deleteButton()).toBeDisabled()
+      await userEvent.type(nameBox(), 's ')
+      expect(deleteButton()).toBeDisabled()
+      await userEvent.type(nameBox(), '{backspace}')
+      expect(deleteButton()).toBeEnabled()
+      expect(resetFamily).not.toHaveBeenCalled()
+    })
+
+    it('deletes everything with the exact name, says so, then reloads the page', async () => {
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.click(deleteButton())
+      expect(resetFamily).toHaveBeenCalledWith('The Riveras')
+      expect(await screen.findByRole('status')).toHaveTextContent('Everything is cleared. Let’s start fresh! 🧨')
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    })
+
+    it('shows that it is deleting, and cannot be pressed twice', async () => {
+      vi.mocked(resetFamily).mockReturnValue(new Promise(() => {}))
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.click(deleteButton())
+      expect(screen.getByRole('button', { name: '🧨 Deleting…' })).toBeDisabled()
+    })
+
+    it('explains a failed delete, keeps the dialog open, and lets the parent try again', async () => {
+      vi.mocked(resetFamily).mockRejectedValueOnce(new Error("Can't reach the server."))
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.click(deleteButton())
+      expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the server.")
+      expect(reload).not.toHaveBeenCalled()
+      expect(confirmDialog()).toBeInTheDocument()
+      expect(deleteButton()).toBeEnabled()
+    })
+
+    it('does not submit the form while the name does not match', async () => {
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      await userEvent.type(nameBox(), 'nope')
+      fireEvent.submit(within(confirmDialog()).getByRole('form', { name: 'Start from scratch' }))
+      expect(resetFamily).not.toHaveBeenCalled()
+    })
+
+    it('keeps everything when cancelled', async () => {
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.click(within(confirmDialog()).getByRole('button', { name: 'Keep everything' }))
+      expect(screen.queryByRole('dialog', { name: 'Start from scratch?' })).not.toBeInTheDocument()
+      expect(resetFamily).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+    })
+
+    it('cannot be confirmed for a family without a name', async () => {
+      renderModal({ ...parent, family_name: null })
+      await userEvent.click(startButton())
+      expect(deleteButton()).toBeDisabled()
+      await userEvent.type(nameBox(), 'x')
+      expect(deleteButton()).toBeDisabled()
+    })
   })
 })

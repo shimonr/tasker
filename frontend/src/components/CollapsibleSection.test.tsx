@@ -29,6 +29,24 @@ describe('CollapsibleSection', () => {
     expect(screen.getByRole('button', { name: /Missions/ })).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('starts minimized when defaultOpen is false, unless a choice is stored', async () => {
+    const { unmount } = render(
+      <CollapsibleSection id="tasks" title="📋 Missions" defaultOpen={false}>
+        <p>Body text</p>
+      </CollapsibleSection>,
+    )
+    expect(screen.getByRole('button', { name: /Missions/ })).toHaveAttribute('aria-expanded', 'false')
+    unmount()
+
+    localStorage.setItem('section-open:tasks', 'true')
+    render(
+      <CollapsibleSection id="tasks" title="📋 Missions" defaultOpen={false}>
+        <p>Body text</p>
+      </CollapsibleSection>,
+    )
+    expect(screen.getByRole('button', { name: /Missions/ })).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('opens a minimized section when it is revealed, and remembers that', async () => {
     localStorage.setItem('section-open:tasks', 'false')
     const { rerender } = render(

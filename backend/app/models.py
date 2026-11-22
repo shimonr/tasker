@@ -38,6 +38,8 @@ class Family(Base):
     name = Column(String, nullable=False)
     # Shared with new members so they can join; regenerated on demand.
     invite_code = Column(String, unique=True, index=True, nullable=True)
+    # The family's picture as a data URL, shown to every member. Null: no family photo.
+    avatar_photo = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     members = relationship("User", back_populates="family")
@@ -303,6 +305,17 @@ class CoinChange(Base):
         return self.parent and (self.parent.full_name or self.parent.username)
 
 
+# The screen a notification of each kind opens when it has no mission or reward of its own.
+NOTIFICATION_SCREENS = {
+    "approval_request": "approvals",
+    "mission_idea": "suggestions",
+    "reward_idea": "ideas",
+    "reward_request": "requests",
+    "coin_change": "coins",
+    "allowance_earned": "allowance",
+}
+
+
 class Notification(Base):
     """An item in someone's inbox. Kinds and statuses are plain strings checked by the schemas and crud code."""
 
@@ -318,6 +331,8 @@ class Notification(Base):
     reward_id = Column(Integer, ForeignKey("rewards.id", ondelete="SET NULL"), nullable=True)
     # "active", "archived" or "dismissed" (dismissed ones are hidden for good).
     status = Column(String(10), nullable=False, default="active")
+    # A reply keeps the note it answers, so the sender sees what it was about.
+    quote = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     sender = relationship("User", foreign_keys=[sender_id])
@@ -333,6 +348,15 @@ class Notification(Base):
     @property
     def archived(self):
         return self.status == "archived"
+
+    @property
+    def target(self):
+        """Where tapping the notification goes: the mission or reward it is about, else the screen for its kind."""
+        if self.task_id is not None:
+            return f"task:{self.task_id}"
+        if self.reward_id is not None:
+            return f"reward:{self.reward_id}"
+        return NOTIFICATION_SCREENS.get(self.kind)
 
 
 class Announcement(Base):

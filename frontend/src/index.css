@@ -103,18 +103,77 @@
   }
 }
 
-/* Balloons bob in the badge pop-up. Reduced motion gets a still card instead (see BadgeCelebration). */
-.balloon {
-  animation: balloon-bob 2.4s ease-in-out infinite;
+/*
+ * The celebration pop-up (BadgeCelebration). Reduced motion gets a still card: the component does not render these classes.
+ */
+
+/* Confetti shoots out of a top corner, then falls. --x, --y and --r are set per piece. */
+.celebrate-burst {
+  animation: celebrate-burst 2.6s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
 }
 
-@keyframes balloon-bob {
+@keyframes celebrate-burst {
+  0% {
+    transform: translate(0, 0) rotate(0deg);
+    opacity: 1;
+  }
+  35% {
+    transform: translate(calc(var(--x) * 0.8), calc(var(--y) * -0.25)) rotate(calc(var(--r) * 0.4));
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--x), var(--y)) rotate(var(--r));
+    opacity: 0;
+  }
+}
+
+/* Balloons float up from the bottom of the card and stay up, clipped by the card. */
+.celebrate-rise {
+  animation: celebrate-rise 4.5s ease-out both;
+}
+
+@keyframes celebrate-rise {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-75vh);
+    opacity: 1;
+  }
+}
+
+.celebrate-sway {
+  animation: celebrate-sway 2.2s ease-in-out infinite;
+}
+
+@keyframes celebrate-sway {
   0%,
   100% {
-    transform: translateY(0) rotate(-4deg);
+    transform: translateX(-12px);
   }
   50% {
-    transform: translateY(-10px) rotate(4deg);
+    transform: translateX(12px);
+  }
+}
+
+/* Sparkles twinkle around the emoji. Each one is centred on its own spot. */
+.celebrate-twinkle {
+  animation: celebrate-twinkle 1.6s ease-in-out infinite;
+}
+
+@keyframes celebrate-twinkle {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.1) rotate(20deg);
+    opacity: 1;
   }
 }
 

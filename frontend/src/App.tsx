@@ -81,7 +81,7 @@ export default function App() {
     const props = { user, onLogout: handleLogout }
     return {
       admin: <AdminPage {...props} onNewToken={storeToken} />,
-      parent: <ParentDashboard {...props} />,
+      parent: <ParentDashboard {...props} onUserChange={setUser} />,
       child: <ChildDashboard {...props} onUserChange={setUser} />,
     }[role]
   }

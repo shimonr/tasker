@@ -140,18 +140,18 @@ describe('ticketsFor', () => {
     expect(ticketsFor(task({ assignments: [] }), kids)).toEqual([])
   })
 
-  it('never gives a taking-turns mission a done ticket: a kid who had a turn waits, and a finished mission reads as to do', () => {
+  it('never gives a taking-turns mission a done ticket: a kid who is not up waits for their turn, and a finished mission reads as to do', () => {
     const turns = rotatingTask({
       status: 'completed',
       assignments: [assignment(mia.id, { completed: true, is_active: false }), assignment(leo.id, { is_active: true })],
     })
     expect(statuses(ticketsFor(turns, kids))).toEqual([
-      ['Mia', 'pending'],
+      ['Mia', 'turn'],
       ['leo', 'pending'],
     ])
     const inProgress = rotatingTask({ status: 'in_progress', assignments: [assignment(mia.id, { completed: true, is_active: false }), assignment(leo.id)] })
     expect(statuses(ticketsFor(inProgress, kids))).toEqual([
-      ['Mia', 'in_progress'],
+      ['Mia', 'turn'],
       ['leo', 'in_progress'],
     ])
     const waiting = rotatingTask({ assignments: [assignment(leo.id, { awaiting_approval: true })] })
@@ -220,22 +220,31 @@ describe('turnsFor', () => {
     expect(next?.child_id).toBe(leo.id)
   })
 
-  it('skips kids who already had their turn this round, and wraps back to the start', () => {
+  it('follows rotation order, not the order the kids came in, and wraps back to the start', () => {
     const turns = turnsFor(
       rotatingTask({
         assignments: [
           assignment(leo.id, { rotation_order: 1, is_active: false, completed: true }),
-          assignment(mia.id, { rotation_order: 0, is_active: true }),
-          assignment(4, { rotation_order: 2, is_active: false }),
+          assignment(4, { rotation_order: 2, is_active: true }),
+          assignment(mia.id, { rotation_order: 0, is_active: false }),
         ],
       }),
     )
-    expect(turns.now?.child_id).toBe(mia.id)
-    expect(turns.next?.child_id).toBe(4)
+    expect(turns.now?.child_id).toBe(4)
+    expect(turns.next?.child_id).toBe(mia.id)
   })
 
-  it('has no next kid when everyone else already had a turn, and no turn when nobody is up', () => {
-    expect(turnsFor(rotatingTask({ assignments: [assignment(mia.id, { is_active: true }), assignment(leo.id, { completed: true })] })).next).toBeUndefined()
+  it('names the next kid even when the others already had their turn this round, the same kid the next pass hands to', () => {
+    const turns = turnsFor(
+      rotatingTask({
+        assignments: [assignment(mia.id, { rotation_order: 0, completed: true, is_active: false }), assignment(leo.id, { rotation_order: 1, is_active: true, completed: false })],
+      }),
+    )
+    expect(turns.next?.child_id).toBe(mia.id)
+  })
+
+  it('has no next kid for a single kid, and no turn when nobody is up', () => {
+    expect(turnsFor(rotatingTask({ assignments: [assignment(mia.id, { is_active: true })] }))).toEqual({ now: expect.objectContaining({ child_id: mia.id }) })
     expect(turnsFor(rotatingTask({ assignments: [assignment(mia.id, { is_active: false }), assignment(leo.id, { is_active: false })] }))).toEqual({})
   })
 })

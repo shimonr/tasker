@@ -26,7 +26,10 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel, onAddKid }
   // null means "not picked yet": the reward size follows the priority.
   const [starsPick, setStarsPick] = useState<number | null>(editing?.stars ?? null)
   const stars = starsPick ?? PRIORITY[priority].stars
-  const [childIds, setChildIds] = useState<number[]>(editing?.assignments.map((a) => a.child_id) ?? [])
+  // The kids in the order they take turns: the first one is the starter. Editing starts from the saved rotation.
+  const [childIds, setChildIds] = useState<number[]>(
+    [...(editing?.assignments ?? [])].sort((a, b) => (a.rotation_order ?? 0) - (b.rotation_order ?? 0)).map((a) => a.child_id),
+  )
   const [needsApproval, setNeedsApproval] = useState(editing?.requires_approval ?? false)
   const [ideas, setIdeas] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -39,10 +42,13 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel, onAddKid }
   }, [editing])
 
   const toggleChild = (id: number) => setChildIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
+  // Taking turns lists the chosen kids first, in the order they take turns, then the rest.
+  const shownKids =
+    taskType === 'rotating' ? [...childIds.flatMap((id) => kids.filter((kid) => kid.id === id)), ...kids.filter((kid) => !childIds.includes(kid.id))] : kids
 
   const validate = () => {
     if (childIds.length === 0) return 'Pick at least one kid for this task.'
-    if (taskType === 'rotating' && childIds.length < 2) return 'Taking-turns tasks need at least 2 kids.'
+    if (taskType === 'rotating' && childIds.length < 2) return 'Taking turns needs at least 2 kids. Tap them in the order they should take turns.'
     if (taskType === 'adhoc' && dueDate < todayInput() && dueDate !== initialDue) return "The due date can't be in the past."
     return ''
   }
@@ -181,18 +187,31 @@ export default function TaskForm({ kids, editing, onSubmit, onCancel, onAddKid }
       </fieldset>
 
       <fieldset>
-        <legend className="label">Who's doing it?</legend>
+        <legend className="label">{taskType === 'rotating' ? '👉 Who starts?' : "Who's doing it?"}</legend>
         {kids.length === 0 ? (
           <p className="rounded-2xl bg-grape-50 px-4 py-3 text-grape-700">Nobody to pick yet.</p>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            {kids.map((kid) => (
-              <label key={kid.id} className="choice">
-                <input type="checkbox" className="sr-only" checked={childIds.includes(kid.id)} onChange={() => toggleChild(kid.id)} />
-                <span aria-hidden="true">{kidEmoji(kid.id)}</span> {userName(kid)}
-              </label>
-            ))}
-          </div>
+          <>
+            <div className="flex flex-wrap gap-2">
+              {shownKids.map((kid) => {
+                const turn = childIds.indexOf(kid.id)
+                return (
+                  <label key={kid.id} className="choice">
+                    <input type="checkbox" className="sr-only" checked={turn >= 0} onChange={() => toggleChild(kid.id)} />
+                    {taskType === 'rotating' && turn >= 0 && (
+                      <span className="chip bg-grape-500 px-2 py-0 text-white" aria-hidden="true">
+                        {turn + 1}
+                      </span>
+                    )}
+                    <span aria-hidden="true">{kidEmoji(kid.id)}</span> {userName(kid)}
+                  </label>
+                )
+              })}
+            </div>
+            {taskType === 'rotating' && (
+              <p className="mt-2 text-sm text-grape-700">Tap the kids in the order they take turns. The first kid you tap starts. Tap again to take a kid out.</p>
+            )}
+          </>
         )}
       </fieldset>
 

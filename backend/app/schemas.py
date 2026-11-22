@@ -169,13 +169,22 @@ class UserRead(ORMModel):
     color: Optional[str] = None
 
 
+class MeRead(UserRead):
+    # The family's picture, so every screen can show it. Not repeated on the member lists.
+    family_photo: Optional[str] = None
+
+
 class FamilyView(BaseModel):
     id: int
     name: str
     invite_code: str
+    avatar_photo: Optional[str] = None
     members: List[UserRead]
 
 
+class FamilyReset(BaseModel):
+    # Must be the family's exact name, so a stray click cannot wipe a family.
+    confirm: str
 
 
 class FamilySummary(BaseModel):
@@ -514,6 +523,8 @@ class NotificationRead(ORMModel):
     reward_id: Optional[int] = None
     archived: bool
     can_reply: bool
+    quote: Optional[str] = None
+    target: Optional[str] = None
 
 
 class ReplyIn(BaseModel):

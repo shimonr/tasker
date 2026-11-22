@@ -1,8 +1,12 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { completeOccurrence, completeTask, fetchChildAllowance, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchNotifications, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
+import { useAutoRefresh } from '../lib/autoRefresh'
+import { saveLayout } from '../lib/layout'
+import { fromDateInput, shiftDate, todayInput } from '../lib/tasks'
+import type { Notification } from '../types'
 import ChildDashboard from './ChildDashboard'
-import { allowance, assignment, childStats, coinChange, mia, occurrence, recurringTask, redemption, reward, task } from '../test/fixtures'
+import { allowance, assignment, childStats, coinChange, leo, mia, occurrence, recurringTask, redemption, reward, rotatingTask, task } from '../test/fixtures'
 
 vi.mock('../api', () => ({
   fetchChildTasks: vi.fn(),
@@ -23,6 +27,8 @@ vi.mock('../api', () => ({
   unsubscribePush: vi.fn(),
   fetchHealth: vi.fn().mockRejectedValue(new Error('offline')),
 }))
+
+vi.mock('../lib/autoRefresh', () => ({ useAutoRefresh: vi.fn() }))
 
 const done = task({ id: 7, title: 'Done chore', assignments: [assignment(mia.id, { completed: true })] })
 
@@ -310,7 +316,7 @@ describe('ChildDashboard', () => {
     expect(suggestReward).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the gold coin progress and the coin changes at the very top, above the stars', async () => {
+  it('shows the gold coin progress and the coin changes right under the greeting', async () => {
     vi.mocked(fetchChildAllowance).mockResolvedValue(
       allowance({
         coins: 12,
@@ -331,8 +337,9 @@ describe('ChildDashboard', () => {
     expect(within(changes).getAllByRole('listitem')[0]).toHaveTextContent('Left the bike out')
     expect(within(changes).getAllByRole('listitem')[0]).toHaveTextContent('Dad Rivera')
     expect(within(changes).getAllByRole('listitem')[1]).toHaveTextContent('+5')
-    expect(screen.getByRole('button', { name: /Coin changes this period/ })).toBeInTheDocument()
-    expect(coins.compareDocumentPosition(screen.getByRole('heading', { name: 'Hi Mia! 👋' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Gold coins/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('heading', { name: 'Hi Mia! 👋' }).compareDocumentPosition(coins) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(coins.compareDocumentPosition(screen.getByRole('button', { name: /My missions/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(fetchChildAllowance).toHaveBeenCalledTimes(1)
   })
 
@@ -393,7 +400,7 @@ describe('ChildDashboard', () => {
       await userEvent.click(within(oneTime).getByRole('button', { name: '✅ I did it!' }))
       const popup = await screen.findByRole('dialog', { name: '🏅 New badge: On a roll!' })
       expect(within(popup).getByText('🔥')).toBeInTheDocument()
-      expect(within(popup).getByTestId('confetti')).toBeInTheDocument()
+      expect(within(popup).getByTestId('corner-confetti')).toBeInTheDocument()
       await userEvent.click(within(popup).getByRole('button', { name: 'Yay! 🎉' }))
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       expect(localStorage.getItem('badges-seen:2')).toBe(JSON.stringify(['streak_3']))
@@ -443,7 +450,7 @@ describe('ChildDashboard', () => {
       const popup = await screen.findByRole('dialog', { name: '🎉 Allowance unlocked! 🪙' })
       expect(within(popup).getByText('🪙')).toBeInTheDocument()
       expect(within(popup).getByText('You reached your goal of 20 gold coins')).toBeInTheDocument()
-      expect(within(popup).getByTestId('confetti')).toBeInTheDocument()
+      expect(within(popup).getByTestId('corner-confetti')).toBeInTheDocument()
       await userEvent.click(within(popup).getByRole('button', { name: 'Yay! 🎉' }))
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
@@ -479,6 +486,172 @@ describe('ChildDashboard', () => {
       await reloadFromMission()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       expect(localStorage.getItem('allowance-earned:2:2026-11-16')).toBe('earned')
+    })
+  })
+
+  describe('missions, status counters and links', () => {
+    const today = todayInput()
+    const onDay = (day: string, time = '12:00:00') => fromDateInput(day, time)
+    const note = (target: string | null, title = 'Tidy up please'): Notification => ({
+      id: 9,
+      kind: 'mission_assigned',
+      title,
+      body: 'Before tea',
+      created_at: new Date().toISOString(),
+      from_name: 'Mom Rivera',
+      task_id: 1,
+      reward_id: null,
+      archived: false,
+      can_reply: false,
+      target,
+    })
+    /** Records the id of each element the page scrolls to. */
+    const scrolledTo = () => {
+      const ids: string[] = []
+      vi.mocked(Element.prototype.scrollIntoView).mockImplementation(function (this: Element) {
+        ids.push(this.id)
+      })
+      return ids
+    }
+    afterEach(() => vi.mocked(Element.prototype.scrollIntoView).mockReset())
+    /** Two due today (one-time and turn), one overdue, three to do, one waiting, one done today. */
+    const sample = () => [
+      task({ id: 1, title: 'Tidy room', due_date: onDay(today) }),
+      task({ id: 2, title: 'Old job', due_date: onDay(shiftDate(today, -2)) }),
+      task({ id: 3, title: 'Made bed', assignments: [assignment(mia.id, { completed: true, completed_at: onDay(today, '08:00:00') })] }),
+      rotatingTask({ id: 4, title: 'Trash', due_date: onDay(today) }),
+      task({ id: 5, title: 'Wash car', assignments: [assignment(mia.id, { awaiting_approval: true })] }),
+    ]
+
+    it('counts the missions for each status on a button in the greeting', async () => {
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      renderDashboard()
+      expect(await screen.findByRole('button', { name: '📅 Due today: 2' })).toBeInTheDocument()
+      for (const name of ['⏰ Overdue: 1', '📌 To do: 3', '🚀 Working on it: 0', '⏳ Waiting for a grown-up: 1', '✅ Done today: 1']) {
+        expect(screen.getByRole('button', { name })).toBeInTheDocument()
+      }
+    })
+
+    it('a status button shows only those missions, opens them and scrolls to them', async () => {
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      renderDashboard()
+      const scrolled = scrolledTo()
+      await userEvent.click(await screen.findByRole('button', { name: '⏳ Waiting for a grown-up: 1' }))
+      expect(screen.getByRole('button', { name: /My missions/ })).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByRole('button', { name: '⏳ Waiting for a grown-up', pressed: true })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Wash car' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Tidy room' })).not.toBeInTheDocument()
+      expect(scrolled).toEqual(['kid-missions'])
+    })
+
+    it('the filter chips narrow the missions, and say so when nothing matches', async () => {
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      renderDashboard()
+      await userEvent.click(await screen.findByRole('button', { name: '⏰ Overdue' }))
+      expect(screen.getByRole('heading', { name: 'Old job' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Tidy room' })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: '🚀 Working on it' }))
+      expect(screen.getByText(/Nothing here right now/)).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'All' }))
+      expect(screen.getByRole('heading', { name: 'Tidy room' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'All', pressed: true })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: '⏰ Overdue: 1' }))
+      await userEvent.click(screen.getByRole('button', { name: '⏰ Overdue: 1' }))
+      expect(screen.getByRole('heading', { name: 'Old job' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Tidy room' })).not.toBeInTheDocument()
+    })
+
+    it('remembers whether the missions are shown as cards or as a list', async () => {
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      const { unmount } = renderDashboard()
+      expect(await screen.findByRole('button', { name: '🃏 Cards', pressed: true })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: '📋 List' }))
+      expect(localStorage.getItem('kid-missions-view')).toBe('list')
+      expect(screen.getByRole('button', { name: '📋 List', pressed: true })).toBeInTheDocument()
+      unmount()
+
+      renderDashboard()
+      expect(await screen.findByRole('button', { name: '📋 List', pressed: true })).toBeInTheDocument()
+    })
+
+    it('a notification about one mission shows all missions, opens the section and flashes the card', async () => {
+      localStorage.setItem('section-open:kid-missions', 'false')
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      vi.mocked(fetchNotifications).mockImplementation(async (archived) => (archived ? [] : [note('task:1')]))
+      renderDashboard()
+      await userEvent.click(await screen.findByText('Tidy up please'))
+      expect(await screen.findByRole('heading', { name: 'Tidy room' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /My missions/ })).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByRole('button', { name: 'All', pressed: true })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Tidy room' }).closest('article')).toHaveClass('mission-flash')
+      await userEvent.click(screen.getByText('Tidy up please'))
+      expect(screen.getByRole('heading', { name: 'Tidy room' }).closest('article')).toHaveClass('mission-flash')
+    })
+
+    it('a coins notification opens the gold coins section and scrolls to it', async () => {
+      localStorage.setItem('section-open:kid-gold', 'false')
+      vi.mocked(fetchChildAllowance).mockResolvedValue(allowance())
+      vi.mocked(fetchNotifications).mockImplementation(async (archived) => (archived ? [] : [note('coins')]))
+      renderDashboard()
+      expect(await screen.findByRole('button', { name: /Gold coins/ })).toHaveAttribute('aria-expanded', 'false')
+      const scrolled = scrolledTo()
+      await userEvent.click(await screen.findByText('Tidy up please'))
+      expect(screen.getByRole('button', { name: /Gold coins/ })).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText('8 more coins to earn your allowance')).toBeInTheDocument()
+      expect(scrolled).toEqual(['kid-gold'])
+    })
+
+    it('an unknown target, or a mission that is not in the list, changes nothing', async () => {
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      vi.mocked(fetchNotifications).mockImplementation(async (archived) => (archived ? [] : [note('task:999', 'Gone job'), note('nonsense', 'Mystery')]))
+      renderDashboard()
+      await userEvent.click(await screen.findByText('Gone job'))
+      await userEvent.click(screen.getByText('Mystery'))
+      expect(screen.getByRole('button', { name: 'All', pressed: true })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Tidy room' }).closest('article')).not.toHaveClass('mission-flash')
+      expect(screen.getByRole('button', { name: /My missions/ })).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('shows a turn-taking mission as your turn, and never as done once the turn has passed', async () => {
+      vi.mocked(fetchChildTasks).mockResolvedValue([
+        rotatingTask({ id: 6, title: 'Trash' }),
+        rotatingTask({ id: 7, title: 'Dishes', assignments: [assignment(mia.id, { is_active: false, completed: true }), assignment(leo.id, { rotation_order: 1 })] }),
+      ])
+      renderDashboard()
+      const trash = (await screen.findByRole('heading', { name: 'Trash' })).closest('article') as HTMLElement
+      expect(within(trash).getByText('🔁 Your turn!')).toBeInTheDocument()
+      const dishes = screen.getByRole('heading', { name: 'Dishes' }).closest('article') as HTMLElement
+      expect(within(dishes).queryByText('Done!')).not.toBeInTheDocument()
+      expect(within(dishes).getByText('⏳ Not your turn yet')).toBeInTheDocument()
+      expect(screen.getByText('0 of 2 done')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '✅ Done today: 0' })).toBeInTheDocument()
+    })
+
+    it('shows the sections in the order and visibility the kid chose', async () => {
+      saveLayout('kid', [
+        { id: 'kid-rewards', visible: true, open: true },
+        { id: 'kid-badges', visible: false, open: true },
+      ])
+      renderDashboard()
+      expect(await screen.findByRole('button', { name: /My rewards/ })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /My badges/ })).not.toBeInTheDocument()
+      const names = screen.getAllByRole('button', { expanded: true }).map((button) => button.textContent?.replace(/➖ Minimize$/, ''))
+      expect(names).toEqual(['🎁 My rewards', '🪙 Gold coins', '🔔 Notifications', '📋 My missions', '🛍️ Reward shop', '💡 Reward ideas'])
+    })
+
+    it('checks the kid\'s data for changes and reloads when something changed', async () => {
+      vi.mocked(useAutoRefresh).mockClear()
+      renderDashboard()
+      await screen.findByText('Hi Mia! 👋')
+      expect(useAutoRefresh).toHaveBeenCalledWith(
+        ['/child/tasks', '/child/rewards', '/child/redemptions', '/child/stats', '/child/allowance', '/me/notifications'],
+        expect.any(Function),
+      )
+      const calls = vi.mocked(useAutoRefresh).mock.calls
+      const onChange = calls[calls.length - 1][1]
+      vi.mocked(fetchChildTasks).mockClear()
+      await act(async () => onChange())
+      expect(fetchChildTasks).toHaveBeenCalledTimes(1)
     })
   })
 })

@@ -18,9 +18,13 @@ export default function Navbar({ user, onLogout }: NavbarProps) {
     <header className="sticky top-0 z-40 -mx-4 mb-6 border-b-4 border-white/70 bg-white/95 px-4 py-3 backdrop-blur-md sm:mx-0 sm:mt-4 sm:rounded-[28px] sm:border-4 sm:px-6 sm:shadow-chunky">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="hidden animate-wiggle text-3xl sm:inline sm:text-4xl" aria-hidden="true">
-            🎈
-          </span>
+          {user.family_photo ? (
+            <img src={user.family_photo} alt="Family photo" className="h-10 w-10 shrink-0 rounded-full object-cover shadow-chunky" />
+          ) : (
+            <span className="hidden animate-wiggle text-3xl sm:inline sm:text-4xl" aria-hidden="true">
+              🎈
+            </span>
+          )}
           <div className="min-w-0">
             <p className="hidden truncate text-sm font-bold uppercase leading-tight tracking-[0.2em] text-bubble-500 sm:block">Family Task Adventure</p>
             <p className="truncate text-lg font-bold text-grape-900 sm:text-xl">

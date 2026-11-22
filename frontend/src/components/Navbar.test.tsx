@@ -1,5 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { User } from '../types'
 import { mia } from '../test/fixtures'
 
 const health = vi.hoisted(() => ({ fetch: vi.fn() }))
@@ -11,11 +12,11 @@ vi.mock('../api', () => ({
 }))
 
 /** The Navbar keeps the health answer for the whole page load, so each test gets a fresh copy of the module. */
-async function renderNavbar() {
+async function renderNavbar(user: User = mia) {
   const { default: Navbar } = await import('./Navbar')
   let view!: ReturnType<typeof render>
   await act(async () => {
-    view = render(<Navbar user={mia} onLogout={vi.fn()} />)
+    view = render(<Navbar user={user} onLogout={vi.fn()} />)
   })
   return view
 }
@@ -67,5 +68,34 @@ describe('Navbar environment and version chip', () => {
     expect(within(dialog).getByRole('switch', { name: /Celebrations/ })).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('refreshes the page from the Refresh button, and logs out from Log out', async () => {
+    const reload = vi.fn()
+    const { location } = window
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...location, reload } })
+    const onLogout = vi.fn()
+    health.fetch.mockRejectedValue(new Error('offline'))
+    const { default: Navbar } = await import('./Navbar')
+    render(<Navbar user={mia} onLogout={onLogout} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }))
+    expect(onLogout).toHaveBeenCalledTimes(1)
+    Object.defineProperty(window, 'location', { configurable: true, value: location })
+  })
+
+  it('shows the family photo in place of the balloon when the family has one', async () => {
+    await renderNavbar({ ...mia, family_photo: 'data:image/jpeg;base64,FAMILY' })
+    const photo = screen.getByRole('img', { name: 'Family photo' })
+    expect(photo).toHaveAttribute('src', 'data:image/jpeg;base64,FAMILY')
+    expect(photo).toHaveClass('h-10', 'w-10', 'rounded-full', 'object-cover')
+    expect(screen.queryByText('🎈')).not.toBeInTheDocument()
+  })
+
+  it('keeps the balloon when the family has no photo', async () => {
+    await renderNavbar({ ...mia, family_photo: null })
+    expect(screen.queryByRole('img', { name: 'Family photo' })).not.toBeInTheDocument()
+    expect(screen.getByText('🎈')).toBeInTheDocument()
   })
 })
