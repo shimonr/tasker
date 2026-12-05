@@ -12,6 +12,8 @@ export const KIND_EMOJI: Record<NotificationKind, string> = {
   reward_request: '🎁',
   reward_idea: '🛍️',
   reward_decision: '🎟️',
+  money_request: '💰',
+  money_decision: '💵',
   coin_change: '🪙',
   allowance_earned: '🏆',
   announcement: '📣',

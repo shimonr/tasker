@@ -136,6 +136,11 @@ describe('ForgotPasswordPage', () => {
     expect(forgotPassword).toHaveBeenLastCalledWith('mia@example.com')
     expect(screen.getByRole('status')).toHaveTextContent('Check your inbox')
   })
+
+  it('tells kids without an email to ask a grown-up', () => {
+    inRouter(<ForgotPasswordPage />)
+    expect(screen.getByText(/Kids without an email can't get a link\. Ask a grown-up to set a new password for you under Family → Edit\./)).toBeInTheDocument()
+  })
 })
 
 describe('ResetPasswordPage', () => {

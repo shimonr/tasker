@@ -317,6 +317,10 @@ export interface Allowance {
   /** Last day of the current period (yyyy-mm-dd). */
   period_end: string
   earned: boolean
+  /** Money paid when the goal is earned. Null when none is set. */
+  amount: number | null
+  /** HUF, USD, ILS or EUR. */
+  currency: string
   /** This period's coin changes, newest first. */
   changes: CoinChange[]
 }
@@ -325,6 +329,9 @@ export interface AllowanceTargetInput {
   /** 0 to 1000. Null clears the target. */
   target: number | null
   period: AllowancePeriod
+  /** 0 or more. Null clears the amount. */
+  amount?: number | null
+  currency?: string
 }
 
 export interface CoinChangeInput {
@@ -374,6 +381,8 @@ export type NotificationKind =
   | 'reward_request'
   | 'reward_idea'
   | 'reward_decision'
+  | 'money_request'
+  | 'money_decision'
   | 'coin_change'
   | 'allowance_earned'
   | 'announcement'
@@ -396,7 +405,11 @@ export interface Notification {
   quote?: string | null
   /** Where tapping the item goes: "task:<id>", "reward:<id>", "requests", "ideas", "suggestions", "approvals", "coins", "allowance", or null. */
   target?: string | null
+  /** What a parent can do with the item right now, straight from the inbox. */
+  actions: NotificationAction[]
 }
+
+export type NotificationAction = 'approve' | 'decline' | 'fulfill'
 
 /** Email messages a parent can switch on or off. */
 export interface EmailNotificationSettings {
@@ -427,4 +440,75 @@ export interface Announcement extends AnnouncementInput {
   id: number
   recipient_count: number
   created_at: string
+}
+
+export type MoneyStatus = 'pending' | 'confirmed' | 'declined'
+
+/** One entry in a kid's cash flow log. Positive: the parents owe the kid. Negative: the kid owes the parents. */
+export interface MoneyTransaction {
+  id: number
+  amount: number
+  reason: string
+  status: MoneyStatus
+  /** Null when the person who added it was deleted. */
+  created_by_name: string | null
+  created_by_role: 'parent' | 'child'
+  created_at: string
+  decided_by_name: string | null
+  decided_at: string | null
+}
+
+/** A kid's balance (the sum of the confirmed entries) and the whole log, newest first. */
+export interface MoneyView {
+  child_id: number
+  currency: string
+  balance: number
+  transactions: MoneyTransaction[]
+}
+
+/** What a parent adds: confirmed at once. `amount` is signed and not zero. */
+export interface ParentMoneyInput {
+  amount: number
+  reason: string
+}
+
+/** What a kid adds: a claim ("they owe me") or a debt ("I owe them"), pending until a parent decides. `amount` is positive. */
+export interface ChildMoneyInput {
+  direction: 'claim' | 'debt'
+  amount: number
+  reason: string
+}
+
+export type InvestmentStatus = 'upcoming' | 'running' | 'matured'
+
+/** Money set aside to grow with simple interest (365-day year). The last four fields are worked out by the server. */
+export interface Investment {
+  id: number
+  child_id?: number
+  name: string
+  principal: number
+  start_date: string
+  end_date: string
+  /** Percent per year. */
+  annual_rate: number
+  created_at: string
+  earned: number
+  current_value: number
+  final_value: number
+  status: InvestmentStatus
+}
+
+export interface InvestmentInput {
+  name: string
+  principal: number
+  start_date: string
+  end_date: string
+  annual_rate: number
+}
+
+export interface InvestmentsView {
+  child_id: number
+  currency: string
+  items: Investment[]
+  totals: { principal: number; current_value: number; final_value: number }
 }

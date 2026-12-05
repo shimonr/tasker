@@ -95,4 +95,38 @@ describe('CoinProgress', () => {
     expect(screen.getByText('of 20')).toBeInTheDocument()
     expect(screen.getByText('2 more coins to earn your allowance')).toBeInTheDocument()
   })
+
+  describe('the money', () => {
+    const plain = (text: string) => text.replace(/\u00a0|\u202f/g, ' ')
+
+    it('tells a kid what the goal is worth', () => {
+      render(<CoinProgress allowance={allowance({ target: 10, amount: 5000, currency: 'HUF' })} viewer="kid" />)
+      expect(plain(screen.getByText(/Earn .* when you reach/).textContent ?? '')).toBe('💵 Earn 5 000 Ft when you reach 10 coins')
+    })
+
+    it('uses the singular for a one coin goal and the currency of the family', () => {
+      render(<CoinProgress allowance={allowance({ target: 1, amount: 2.5, currency: 'USD' })} viewer="parent" />)
+      expect(screen.getByText('💵 Earn $2.50 when you reach 1 coin')).toBeInTheDocument()
+    })
+
+    it('says what a kid earned once the goal is reached', () => {
+      render(<CoinProgress allowance={allowance({ earned: true, coins: 21, amount: 5000, currency: 'HUF' })} viewer="kid" />)
+      expect(plain(screen.getByText(/You earned/).textContent ?? '')).toBe('You earned 5 000 Ft! 🎉')
+      expect(screen.queryByText(/when you reach/)).not.toBeInTheDocument()
+    })
+
+    it('says what was earned in a parent’s block', () => {
+      render(<CoinProgress allowance={allowance({ earned: true, amount: 12, currency: 'ILS' })} viewer="parent" />)
+      expect(screen.getByText('Earned ₪12.00! 🎉')).toBeInTheDocument()
+    })
+
+    it('shows no money line without an amount, with an amount of 0, or without a target', () => {
+      const { rerender } = render(<CoinProgress allowance={allowance({ amount: null })} viewer="kid" />)
+      expect(screen.queryByText(/💵|earned/i)).not.toBeInTheDocument()
+      rerender(<CoinProgress allowance={allowance({ amount: 0 })} viewer="kid" />)
+      expect(screen.queryByText(/💵|You earned/)).not.toBeInTheDocument()
+      rerender(<CoinProgress allowance={allowance({ target: null, amount: 500 })} viewer="kid" />)
+      expect(screen.queryByText(/💵/)).not.toBeInTheDocument()
+    })
+  })
 })

@@ -40,7 +40,7 @@ describe('TaskHistory', () => {
       '🙋 Asked for approval · Ben',
       '👍 Approved · Ann',
       '👎 Not this time · Ann',
-      '🔁 Turn passed to Ben',
+      '🔁 Turn moved from Ben',
       '🆕 Created',
       '✏️ Edited',
       '♻️ Reset',
@@ -56,7 +56,7 @@ describe('TaskHistory', () => {
     const labels = within(screen.getByRole('list', { name: 'Mission history' }))
       .getAllByRole('listitem')
       .map((li) => li.querySelector('p.font-bold')?.textContent)
-    expect(labels).toEqual(['✅ Done', '🙋 Asked for approval', '👍 Approved', '👎 Not this time', '🔁 Turn passed'])
+    expect(labels).toEqual(['✅ Done', '🙋 Asked for approval', '👍 Approved', '👎 Not this time', '🔁 Turn moved'])
   })
 
   it('shows the time, and the day a repeat was about', () => {

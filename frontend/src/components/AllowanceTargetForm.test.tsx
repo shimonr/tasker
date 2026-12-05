@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AllowanceTargetForm from './AllowanceTargetForm'
 import { allowance } from '../test/fixtures'
@@ -26,7 +26,7 @@ describe('AllowanceTargetForm', () => {
     await userEvent.type(screen.getByLabelText('Gold coins to reach'), '35')
     await userEvent.click(screen.getByLabelText('🗓️ Month'))
     await userEvent.click(screen.getByRole('button', { name: '💾 Save target' }))
-    expect(onSubmit).toHaveBeenCalledWith({ target: 35, period: 'month' })
+    expect(onSubmit).toHaveBeenCalledWith({ target: 35, period: 'month', amount: null, currency: 'HUF' })
   })
 
   it('clears the target when left blank', async () => {
@@ -34,7 +34,37 @@ describe('AllowanceTargetForm', () => {
     render(<AllowanceTargetForm allowance={allowance({ target: 20 })} onSubmit={onSubmit} onCancel={vi.fn()} />)
     await userEvent.clear(screen.getByLabelText('Gold coins to reach'))
     await userEvent.click(screen.getByRole('button', { name: '💾 Save target' }))
-    expect(onSubmit).toHaveBeenCalledWith({ target: null, period: 'week' })
+    expect(onSubmit).toHaveBeenCalledWith({ target: null, period: 'week', amount: null, currency: 'HUF' })
+  })
+
+  it('starts from the current amount and currency', () => {
+    render(<AllowanceTargetForm allowance={allowance({ amount: 12.5, currency: 'ILS' })} onSubmit={vi.fn()} onCancel={vi.fn()} />)
+    expect(screen.getByLabelText('💵 Allowance amount')).toHaveValue(12.5)
+    expect(screen.getByLabelText('💵 Allowance amount')).toHaveAttribute('min', '0')
+    expect(screen.getByLabelText('Currency')).toHaveValue('ILS')
+  })
+
+  it('offers the four currencies, with ILS shown as NIS', () => {
+    render(<AllowanceTargetForm allowance={allowance()} onSubmit={vi.fn()} onCancel={vi.fn()} />)
+    const options = within(screen.getByLabelText('Currency')).getAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual(['HUF (Ft)', 'USD ($)', 'NIS (₪)', 'EUR (€)'])
+  })
+
+  it('sends the amount and currency with the target and period', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    render(<AllowanceTargetForm allowance={allowance({ target: 10 })} onSubmit={onSubmit} onCancel={vi.fn()} />)
+    await userEvent.type(screen.getByLabelText('💵 Allowance amount'), '5000')
+    await userEvent.selectOptions(screen.getByLabelText('Currency'), 'EUR')
+    await userEvent.click(screen.getByRole('button', { name: '💾 Save target' }))
+    expect(onSubmit).toHaveBeenCalledWith({ target: 10, period: 'week', amount: 5000, currency: 'EUR' })
+  })
+
+  it('clears the amount when it is emptied', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    render(<AllowanceTargetForm allowance={allowance({ amount: 5000 })} onSubmit={onSubmit} onCancel={vi.fn()} />)
+    await userEvent.clear(screen.getByLabelText('💵 Allowance amount'))
+    await userEvent.click(screen.getByRole('button', { name: '💾 Save target' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ amount: null }))
   })
 
   it('cannot be saved twice while saving', async () => {

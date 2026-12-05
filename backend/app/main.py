@@ -8,12 +8,13 @@ from typing import Optional
 
 import jwt
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from . import __version__, auth, crud, database, deps, mailer, models, push, schemas
+from . import __version__, auth, crud, database, deps, mailer, models, photos, push, schemas
 from .timeutil import utcnow
 
 logger = logging.getLogger("tasker")
@@ -184,9 +185,18 @@ def notify_completed(background: BackgroundTasks, db: Session, task: models.Task
     background.add_task(push.notify, creator.id, "Mission done! 🎉", f"{crud.display_name(child)} finished {task.title}", "/parent")
 
 
-def notify_approval_requested(background: BackgroundTasks, db: Session, task: models.Task, child: models.User) -> None:
+def notify_approval_requested(background: BackgroundTasks, db: Session, task: models.Task, child: models.User, occurrence: Optional[models.TaskOccurrence] = None) -> None:
     parents = crud.family_parents(db, task.creator.family_id)
-    crud.notify(db, [p.id for p in parents], "approval_request", "Approval needed 👀", f"{crud.display_name(child)} finished {task.title}", sender_id=child.id, task_id=task.id)
+    crud.notify(
+        db,
+        [p.id for p in parents],
+        "approval_request",
+        "Approval needed 👀",
+        f"{crud.display_name(child)} finished {task.title}",
+        sender_id=child.id,
+        task_id=task.id,
+        occurrence_id=occurrence and occurrence.id,
+    )
     for parent in parents:
         if parent.email_approval_requests:
             background.add_task(mailer.send_approval_request, parent.email, parent.full_name, crud.display_name(child), task.title)
@@ -217,6 +227,44 @@ def notify_allowance(background: BackgroundTasks, db: Session, child: models.Use
     for parent in parents:
         if parent.email_allowance:
             background.add_task(mailer.send_allowance_earned, parent.email, parent.full_name, name, child.allowance_target, child.allowance_period)
+
+
+def approve_assignment(background: BackgroundTasks, db: Session, assignment: models.TaskAssignment, parent: models.User) -> None:
+    """A parent approves what a child says they did: stars, the kid's note, the next turn and the allowance check."""
+    task, child = assignment.task, assignment.child
+    next_child_id = crud.complete_assignment(db, assignment, approved=True)
+    notify_decided(db, task, child.id, parent, approved=True)
+    if next_child_id:
+        notify_assigned(background, db, [next_child_id], task, parent, your_turn=True)
+    notify_allowance(background, db, child)
+
+
+def reject_assignment(db: Session, assignment: models.TaskAssignment, parent: models.User) -> None:
+    crud.reject_assignment(db, assignment)
+    notify_decided(db, assignment.task, assignment.child_id, parent, approved=False)
+
+
+def approve_occurrence_of_child(background: BackgroundTasks, db: Session, occurrence: models.TaskOccurrence, parent: models.User) -> None:
+    child = crud.get_user(db, occurrence.completed_by)
+    task = occurrence.task
+    crud.complete_occurrence(db, occurrence, child.id, approved=True)
+    notify_decided(db, task, child.id, parent, approved=True)
+    notify_allowance(background, db, child)
+
+
+def reject_occurrence_of_child(db: Session, occurrence: models.TaskOccurrence, parent: models.User) -> None:
+    child_id = occurrence.completed_by
+    crud.reject_occurrence(db, occurrence)
+    notify_decided(db, occurrence.task, child_id, parent, approved=False)
+
+
+def fulfill_and_tell(db: Session, redemption: models.Redemption, parent: models.User) -> models.Redemption:
+    """Mark a reward as given. The kid is told once, however many times this is asked."""
+    was_fulfilled = redemption.status == models.RedemptionStatus.fulfilled
+    fulfilled = crud.fulfill_redemption(db, redemption)
+    if not was_fulfilled:
+        crud.notify(db, [fulfilled.child_id], "reward_decision", "Reward ready! 🎉", f"{fulfilled.reward_name} is all set. Enjoy!", sender_id=parent.id, reward_id=fulfilled.reward_id)
+    return fulfilled
 
 
 def validate_task(db: Session, task_type: str, recurrence, assignee_ids: list[int], family_id: int) -> None:
@@ -391,6 +439,21 @@ def upload_photo(body: schemas.PhotoUpload, current_user: models.User = Depends(
     return current_user
 
 
+@app.post("/api/me/photo/convert")
+async def convert_photo(request: Request, _: models.User = Depends(deps.get_current_user)):
+    """Turn any picture (HEIC included) into a JPEG of at most 1024 px. The body is the raw picture."""
+    body = bytearray()
+    async for chunk in request.stream():  # stop reading as soon as the limit is passed
+        body += chunk
+        if len(body) > photos.MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="That picture is too big. Choose one under 25 MB.")
+    try:
+        jpeg = await run_in_threadpool(photos.to_jpeg, bytes(body))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Couldn't read that picture. Try a different one.")
+    return Response(content=jpeg, media_type="image/jpeg")
+
+
 @app.delete("/api/me/photo", response_model=schemas.UserRead)
 def remove_photo(current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
     current_user.avatar_photo = None
@@ -466,7 +529,7 @@ def reset_family(body: schemas.FamilyReset, current_user: models.User = Depends(
     if body.confirm != family.name:
         raise HTTPException(status_code=400, detail="Type the family name exactly to reset it.")
     crud.reset_family(db, family)
-    return {"message": "Family reset. Missions, rewards, stars, coins, ideas and announcements are cleared."}
+    return {"message": "Family reset. Missions, rewards, stars, coins, money, investments, ideas and announcements are cleared."}
 
 
 # ---------------------------------------------------------------- admin
@@ -622,21 +685,14 @@ def advance_rotating_task(task_id: int, background: BackgroundTasks, current_use
 @app.post("/api/parent/tasks/{task_id}/approve", response_model=schemas.TaskRead)
 def approve_task(task_id: int, body: schemas.ChildRef, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     task = owned_task(db, task_id, current_user)
-    assignment = waiting_assignment(task, body.child_id)
-    child = assignment.child
-    next_child_id = crud.complete_assignment(db, assignment, approved=True)
-    notify_decided(db, task, child.id, current_user, approved=True)
-    if next_child_id:
-        notify_assigned(background, db, [next_child_id], task, current_user, your_turn=True)
-    notify_allowance(background, db, child)
+    approve_assignment(background, db, waiting_assignment(task, body.child_id), current_user)
     return task
 
 
 @app.post("/api/parent/tasks/{task_id}/reject", response_model=schemas.TaskRead)
 def reject_task(task_id: int, body: schemas.ChildRef, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     task = owned_task(db, task_id, current_user)
-    crud.reject_assignment(db, waiting_assignment(task, body.child_id))
-    notify_decided(db, task, body.child_id, current_user, approved=False)
+    reject_assignment(db, waiting_assignment(task, body.child_id), current_user)
     return task
 
 
@@ -645,11 +701,7 @@ def approve_occurrence(occurrence_id: int, background: BackgroundTasks, current_
     occurrence = owned_occurrence(db, occurrence_id, current_user)
     if not occurrence.awaiting_approval:
         raise HTTPException(status_code=400, detail="Nothing is waiting for approval")
-    child = crud.get_user(db, occurrence.completed_by)
-    task = occurrence.task
-    crud.complete_occurrence(db, occurrence, child.id, approved=True)
-    notify_decided(db, task, child.id, current_user, approved=True)
-    notify_allowance(background, db, child)
+    approve_occurrence_of_child(background, db, occurrence, current_user)
     return occurrence
 
 
@@ -658,9 +710,7 @@ def reject_occurrence(occurrence_id: int, current_user: models.User = Depends(Pa
     occurrence = owned_occurrence(db, occurrence_id, current_user)
     if not occurrence.awaiting_approval:
         raise HTTPException(status_code=400, detail="Nothing is waiting for approval")
-    child_id = occurrence.completed_by
-    crud.reject_occurrence(db, occurrence)
-    notify_decided(db, occurrence.task, child_id, current_user, approved=False)
+    reject_occurrence_of_child(db, occurrence, current_user)
     return occurrence
 
 
@@ -706,6 +756,16 @@ def update_member(member_id: int, background: BackgroundTasks, changes: schemas.
     return change_profile(background, db, owned_member(db, member_id, current_user), changes)
 
 
+@app.put("/api/parent/members/{member_id}/password", response_model=schemas.Message)
+def reset_member_password(member_id: int, body: schemas.MemberPasswordReset, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    """A parent sets a new password for a kid, who may have no email to use the reset link. Signs the kid out elsewhere."""
+    member = owned_member(db, member_id, current_user)
+    if member.role != models.UserRole.child:
+        raise HTTPException(status_code=400, detail="Only a kid's password can be reset here.")
+    crud.set_password(db, member, body.password)
+    return {"message": f"{crud.display_name(member)}'s password was changed."}
+
+
 @app.delete("/api/parent/members/{member_id}", response_model=schemas.Message)
 def remove_member(member_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     crud.delete_user(db, owned_member(db, member_id, current_user))
@@ -743,11 +803,7 @@ def fulfill_redemption(redemption_id: int, current_user: models.User = Depends(P
     redemption = crud.get_redemption(db, redemption_id)
     if not redemption or redemption.child.family_id != current_user.family_id:
         raise not_found("Redemption not found")
-    was_fulfilled = redemption.status == models.RedemptionStatus.fulfilled
-    fulfilled = crud.fulfill_redemption(db, redemption)
-    if not was_fulfilled:
-        crud.notify(db, [fulfilled.child_id], "reward_decision", "Reward ready! 🎉", f"{fulfilled.reward_name} is all set. Enjoy!", sender_id=current_user.id, reward_id=fulfilled.reward_id)
-    return fulfilled
+    return fulfill_and_tell(db, redemption, current_user)
 
 
 # ---------------------------------------------------------------- shared task endpoints
@@ -827,7 +883,7 @@ def complete_occurrence(occurrence_id: int, background: BackgroundTasks, current
     if task.requires_approval:
         if occurrence.status != models.TaskStatus.completed and not occurrence.awaiting_approval:
             crud.request_occurrence_approval(db, occurrence, current_user.id)
-            notify_approval_requested(background, db, task, current_user)
+            notify_approval_requested(background, db, task, current_user, occurrence)
         return occurrence
     if crud.complete_occurrence(db, occurrence, current_user.id):
         notify_completed(background, db, task, current_user)
@@ -850,7 +906,7 @@ def redeem_reward(reward_id: int, background: BackgroundTasks, current_user: mod
     redemption = crud.redeem(db, current_user, reward)
     parents = crud.family_parents(db, current_user.family_id)
     name = crud.display_name(current_user)
-    crud.notify(db, [p.id for p in parents], "reward_request", "Reward wanted 🎁", f"{name} wants {redemption.reward_name}", sender_id=current_user.id, reward_id=redemption.reward_id)
+    crud.notify(db, [p.id for p in parents], "reward_request", "Reward wanted 🎁", f"{name} wants {redemption.reward_name}", sender_id=current_user.id, reward_id=redemption.reward_id, redemption_id=redemption.id)
     for parent in parents:
         if parent.email_reward_requests:
             background.add_task(mailer.send_reward_request, parent.email, parent.full_name, name, redemption.reward_name)
@@ -1051,9 +1107,21 @@ def set_allowance(child_id: int, body: schemas.AllowanceTargetUpdate, background
     child = owned_child(db, child_id, current_user)
     child.allowance_target = body.target
     child.allowance_period = body.period
+    if "amount" in body.model_fields_set:
+        child.allowance_amount = None if body.amount is None else crud.to_minor(body.amount)
+    if body.currency is not None:
+        child.currency = body.currency
     db.commit()
     notify_allowance(background, db, child)
     return crud.allowance_view(db, child)
+
+
+@app.put("/api/parent/children/{child_id}/currency", response_model=schemas.CurrencyUpdate)
+def set_currency(child_id: int, body: schemas.CurrencyUpdate, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    child = owned_child(db, child_id, current_user)
+    child.currency = body.currency
+    db.commit()
+    return {"currency": child.currency}
 
 
 @app.post("/api/parent/children/{child_id}/coin-changes", response_model=schemas.CoinChangeRead)
@@ -1081,6 +1149,103 @@ def delete_coin_change(change_id: int, background: BackgroundTasks, current_user
     db.commit()
     notify_allowance(background, db, child)
     return {"message": "Coin change removed."}
+
+
+# ---------------------------------------------------------------- money: cash flow
+
+
+def decide_transaction(db: Session, transaction: models.MoneyTransaction, parent: models.User, approve: bool) -> models.MoneyTransaction:
+    """A parent confirms or declines a kid's request, and the kid is told."""
+    transaction = crud.decide_transaction(db, transaction, parent, approve)
+    child = transaction.child
+    what = f"{crud.money_text(transaction.amount)} {child.currency} for {transaction.reason}"
+    if approve:
+        crud.notify(db, [child.id], "money_decision", "Money request approved ✅", f"{crud.display_name(parent)} approved your request: {what}", sender_id=parent.id, transaction_id=transaction.id)
+    else:
+        crud.notify(db, [child.id], "money_decision", "Money request declined", f"{crud.display_name(parent)} declined your request: {what}", sender_id=parent.id, transaction_id=transaction.id)
+    return transaction
+
+
+@app.get("/api/child/money", response_model=schemas.MoneyView)
+def my_money(current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    return crud.money_view(db, current_user)
+
+
+@app.get("/api/parent/children/{child_id}/money", response_model=schemas.MoneyView)
+def kid_money(child_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return crud.money_view(db, owned_child(db, child_id, current_user))
+
+
+@app.post("/api/parent/children/{child_id}/money/transactions", response_model=schemas.MoneyTransactionRead)
+def add_money_transaction(child_id: int, body: schemas.MoneyTransactionCreate, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    """A parent adds (positive) or takes (negative) money. It counts at once, with no approval."""
+    child = owned_child(db, child_id, current_user)
+    transaction = crud.add_transaction(db, child, crud.to_minor(body.amount), body.reason, current_user, "confirmed")
+    verb, title = ("added", "Money added 💰") if body.amount > 0 else ("took", "Money taken 💸")
+    message = f"{crud.display_name(current_user)} {verb} {crud.money_text(transaction.amount)} {child.currency}: {body.reason}"
+    crud.notify(db, [child.id], "money_decision", title, message, sender_id=current_user.id, transaction_id=transaction.id)
+    return crud.transaction_view(transaction)
+
+
+@app.post("/api/child/money/transactions", response_model=schemas.MoneyTransactionRead)
+def ask_for_money(body: schemas.MoneyRequestCreate, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    """A kid says the parents owe them (claim) or that they owe the parents (debt). It waits for a parent."""
+    claim = body.direction == "claim"
+    minor = crud.to_minor(body.amount)
+    transaction = crud.add_transaction(db, current_user, minor if claim else -minor, body.reason, current_user, "pending")
+    who = "you owe them" if claim else "they owe you"
+    parents = crud.family_parents(db, current_user.family_id)
+    message = f"{crud.display_name(current_user)} says {who} {crud.money_text(minor)} {current_user.currency}: {body.reason}"
+    crud.notify(db, [p.id for p in parents], "money_request", "Money request 💰", message, sender_id=current_user.id, transaction_id=transaction.id)
+    return crud.transaction_view(transaction)
+
+
+@app.post("/api/parent/money/transactions/{transaction_id}/decide", response_model=schemas.MoneyTransactionRead)
+def decide_money_transaction(transaction_id: int, body: schemas.MoneyDecision, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    transaction = crud.get_transaction(db, transaction_id)
+    if not transaction or transaction.child.family_id != current_user.family_id:
+        raise not_found("Transaction not found")
+    if transaction.status != "pending":
+        raise HTTPException(status_code=409, detail="Already handled.")
+    return crud.transaction_view(decide_transaction(db, transaction, current_user, body.approve))
+
+
+# ---------------------------------------------------------------- money: investments (parents manage, kids view)
+
+
+def owned_investment(db: Session, investment_id: int, parent: models.User) -> models.Investment:
+    investment = crud.get_investment(db, investment_id)
+    if not investment or crud.get_user(db, investment.child_id).family_id != parent.family_id:
+        raise not_found("Investment not found")
+    return investment
+
+
+@app.get("/api/child/investments", response_model=schemas.InvestmentsView)
+def my_investments(current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    return crud.investments_view(db, current_user)
+
+
+@app.get("/api/parent/children/{child_id}/investments", response_model=schemas.InvestmentsView)
+def kid_investments(child_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return crud.investments_view(db, owned_child(db, child_id, current_user))
+
+
+@app.post("/api/parent/children/{child_id}/investments", response_model=schemas.InvestmentRead)
+def add_investment(child_id: int, body: schemas.InvestmentIn, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    child = owned_child(db, child_id, current_user)
+    return crud.investment_view(crud.save_investment(db, models.Investment(child_id=child.id), body), crud.today())
+
+
+@app.put("/api/parent/investments/{investment_id}", response_model=schemas.InvestmentRead)
+def update_investment(investment_id: int, body: schemas.InvestmentIn, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    """Replaces the investment's details: send every field."""
+    return crud.investment_view(crud.save_investment(db, owned_investment(db, investment_id, current_user), body), crud.today())
+
+
+@app.delete("/api/parent/investments/{investment_id}", response_model=schemas.Message)
+def delete_investment(investment_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    crud.delete_investment(db, owned_investment(db, investment_id, current_user))
+    return {"message": "Investment removed."}
 
 
 # ---------------------------------------------------------------- inbox
@@ -1123,6 +1288,33 @@ def reply_to_notification(notification_id: int, body: schemas.ReplyIn, current_u
     quote = f"{notification.title}: {notification.body}" if notification.title else notification.body
     crud.notify(db, [notification.sender_id], "reply", "Reply 💬", body.message, sender_id=current_user.id, quote=quote)
     return {"message": "Reply sent"}
+
+
+@app.post("/api/me/notifications/{notification_id}/action", response_model=schemas.Message)
+def act_on_notification(notification_id: int, body: schemas.NotificationAction, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    """Decide a request straight from the inbox: the same thing the matching parent endpoint does, then archive the note."""
+    notification = owned_notification(db, notification_id, current_user)
+    if body.action not in crud.NOTIFICATION_ACTIONS.get(notification.kind, []):
+        raise HTTPException(status_code=400, detail="That action does not fit this notification")
+    pending = crud.pending_request(db, notification)
+    if pending is None:
+        crud.set_notification_status(db, notification, "archived")
+        raise HTTPException(status_code=409, detail="Already handled.")
+    approve = body.action == "approve"
+    if isinstance(pending, models.Redemption):
+        fulfill_and_tell(db, pending, current_user)
+    elif isinstance(pending, models.MoneyTransaction):
+        decide_transaction(db, pending, current_user, approve)
+    elif isinstance(pending, models.TaskOccurrence) and approve:
+        approve_occurrence_of_child(background, db, pending, current_user)
+    elif isinstance(pending, models.TaskOccurrence):
+        reject_occurrence_of_child(db, pending, current_user)
+    elif approve:
+        approve_assignment(background, db, pending, current_user)
+    else:
+        reject_assignment(db, pending, current_user)
+    crud.set_notification_status(db, notification, "archived")
+    return {"message": {"approve": "Approved.", "decline": "Declined.", "fulfill": "Reward marked as given."}[body.action]}
 
 
 @app.get("/api/me/notification-settings", response_model=schemas.NotificationSettings)

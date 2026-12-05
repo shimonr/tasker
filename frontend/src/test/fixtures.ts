@@ -107,6 +107,8 @@ export const allowance = (extra: Partial<Allowance> = {}): Allowance => ({
   period_start: '2026-11-16',
   period_end: '2026-11-22',
   earned: false,
+  amount: null,
+  currency: 'HUF',
   changes: [],
   ...extra,
 })

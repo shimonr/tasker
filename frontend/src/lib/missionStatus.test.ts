@@ -161,6 +161,10 @@ describe('openTargetFor', () => {
     expect(openTargetFor('allowance')).toEqual({ kind: 'section', sectionId: 'kid-gold' })
   })
 
+  it('opens the money section for money', () => {
+    expect(openTargetFor('money')).toEqual({ kind: 'section', sectionId: 'kid-money' })
+  })
+
   it('opens the rewards for rewards and requests', () => {
     expect(openTargetFor('reward:7')).toEqual({ kind: 'section', sectionId: 'kid-rewards' })
     expect(openTargetFor('reward:')).toBeNull()

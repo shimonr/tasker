@@ -1,3 +1,5 @@
+import { convertHeic, type ApiError } from '../api'
+
 /** The server rejects a photo data URL of 300,000 characters or more. */
 export const MAX_PHOTO_LENGTH = 300_000
 /** Profile photos are square, this many pixels on each side. */
@@ -54,14 +56,15 @@ function isHeicHeader(head: Uint8Array) {
   return text(4, 8) === 'ftyp' && HEIC_BRANDS.includes(text(8, 12))
 }
 
-/** Most browsers cannot show HEIC, the default iPhone format, so it is converted to JPEG first. */
+const TOO_BIG = 'That picture is too big. Try a smaller one.'
+
+/** Most browsers cannot show HEIC, the default iPhone format, so the server converts it to JPEG first. */
 async function browserPicture(file: File): Promise<Blob> {
   if (!isHeicHeader(new Uint8Array(await file.slice(0, 12).arrayBuffer()))) return file
   try {
-    const { default: convert } = await import('heic2any')
-    return ([] as Blob[]).concat(await convert({ blob: file, toType: 'image/jpeg', quality: 0.9 }))[0]
-  } catch {
-    throw new Error(UNREADABLE)
+    return await convertHeic(file)
+  } catch (error) {
+    throw new Error((error as ApiError).status === 413 ? TOO_BIG : UNREADABLE)
   }
 }
 

@@ -28,6 +28,8 @@ describe('KIND_EMOJI', () => {
     expect(KIND_EMOJI.approval_request).toBe('🙋')
     expect(KIND_EMOJI.approved).toBe('✅')
     expect(KIND_EMOJI.declined).toBe('❌')
+    expect(KIND_EMOJI.money_request).toBe('💰')
+    expect(KIND_EMOJI.money_decision).toBe('💵')
     expect(KIND_EMOJI.announcement).toBe('📣')
     expect(KIND_EMOJI.reply).toBe('💬')
     expect(new Set(Object.values(KIND_EMOJI)).size).toBe(Object.keys(KIND_EMOJI).length)

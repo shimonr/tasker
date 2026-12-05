@@ -18,6 +18,8 @@ import {
   fetchChildren,
   fetchFamily,
   fetchKidAllowance,
+  fetchKidInvestments,
+  fetchKidMoney,
   fetchNotifications,
   fetchParentTasks,
   fetchPushConfig,
@@ -40,6 +42,7 @@ import {
 } from '../api'
 import ParentDashboard from './ParentDashboard'
 import type { FamilyView, ParentStats, RewardSuggestion, Suggestion, User, WeekView } from '../types'
+import { investmentsView, moneyView } from '../test/moneyFixtures'
 import { allowance, assignment, coinChange, leo, mia, occurrence, parent, recurringTask, redemption, reward, rotatingTask, task } from '../test/fixtures'
 
 /** The props the dashboard gives the notification centre and the family panel, so a test can tap a target or change the user. */
@@ -74,6 +77,8 @@ vi.mock('../api', () => ({
   addCoinChange: vi.fn(),
   deleteCoinChange: vi.fn(),
   fetchKidAllowance: vi.fn(),
+  fetchKidMoney: vi.fn(),
+  fetchKidInvestments: vi.fn(),
   setAllowanceTarget: vi.fn(),
   advanceTask: vi.fn(),
   approveOccurrence: vi.fn(),
@@ -122,7 +127,7 @@ const stats: ParentStats = {
   failed_tasks: 0,
   children: [
     { child_id: mia.id, name: 'Mia', stars: 9, spent: 0, balance: 9, completed_count: 4, streak_days: 2, badges: [] },
-    { child_id: leo.id, name: 'leo', stars: 3, spent: 0, balance: 3, completed_count: 1, streak_days: 0, badges: [] },
+    { child_id: leo.id, name: 'leo', stars: 3, spent: 2, balance: 1, completed_count: 1, streak_days: 0, badges: [] },
     { child_id: 4, name: 'Zoe', stars: 2, spent: 0, balance: 2, completed_count: 1, streak_days: 0, badges: [] },
     { child_id: 5, name: 'Max', stars: 0, spent: 0, balance: 0, completed_count: 0, streak_days: 0, badges: [], avatar: '🦖', color: '#00ff00' },
   ],
@@ -183,6 +188,8 @@ describe('ParentDashboard', () => {
       vi.mocked(fn).mockResolvedValue({} as never)
     vi.mocked(fetchKidAllowance).mockImplementation(async (childId) => allowance({ coins: childId === mia.id ? 12 : 0, changes: childId === mia.id ? [coinChange()] : [] }))
     vi.mocked(addCoinChange).mockResolvedValue(coinChange())
+    vi.mocked(fetchKidMoney).mockImplementation(async (childId) => moneyView({ child_id: childId, balance: childId === mia.id ? 1200 : -50 }))
+    vi.mocked(fetchKidInvestments).mockImplementation(async (childId) => investmentsView({ child_id: childId }))
   })
 
   it('shows summary tiles and the star leaderboard', async () => {
@@ -191,10 +198,10 @@ describe('ParentDashboard', () => {
     expect(screen.getByText('All tasks').previousSibling).toHaveTextContent('3')
     const board = screen.getByRole('list', { name: 'Star champions' })
     expect(within(board).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      '🥇Mia⭐ 9🔥 2',
-      '🥈leo⭐ 3🔥 0',
-      '🥉Zoe⭐ 2🔥 0',
-      expect.stringMatching(/Max⭐ 0🔥 0$/),
+      '🥇Miaearned 9 · spent 0⭐ 9🔥 2',
+      '🥈leoearned 3 · spent 2⭐ 1🔥 0',
+      '🥉Zoeearned 2 · spent 0⭐ 2🔥 0',
+      expect.stringMatching(/Maxearned 0 · spent 0⭐ 0🔥 0$/),
     ])
     expect(within(board).getByText('🦖')).toBeInTheDocument()
   })
@@ -323,7 +330,7 @@ describe('ParentDashboard', () => {
     expect(fetchTaskLogs).toHaveBeenCalledWith(1)
     const dialog = await screen.findByRole('dialog', { name: 'Tidy room' })
     const items = within(within(dialog).getByRole('list', { name: 'Mission history' })).getAllByRole('listitem')
-    expect(items.map((li) => li.querySelector('p.font-bold')?.textContent)).toEqual(['🔁 Turn passed to leo', '✅ Done by Mia', '🆕 Created'])
+    expect(items.map((li) => li.querySelector('p.font-bold')?.textContent)).toEqual(['🔁 Turn moved from leo', '✅ Done by Mia', '🆕 Created'])
     expect(items[1]).toHaveTextContent('for Fri, Jan 2')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -794,6 +801,28 @@ describe('ParentDashboard', () => {
     openNotification('coins')
     expect(await screen.findByRole('list', { name: "Kids' allowances" })).toBeInTheDocument()
     await waitFor(() => expect(document.getElementById('parent-allowance')).toHaveClass('mission-flash'))
+  })
+
+  it('shows the money after the allowance, loads it again when the dashboard reloads, and a money notification opens it', async () => {
+    localStorage.setItem('section-open:parent-money', 'false')
+    await renderDashboard()
+    const money = screen.getByRole('button', { name: /💰 Money/ })
+    expect(money).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: /🪙 Allowance/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('button', { name: /📅 Week at a glance/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(fetchKidMoney).not.toHaveBeenCalledWith(leo.id)
+
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    openNotification('money')
+    expect(await screen.findByText(/Parents owe Mia/)).toBeInTheDocument()
+    expect(money).toHaveAttribute('aria-expanded', 'true')
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled())
+    expect(screen.getByRole('group', { name: 'Whose money' })).toBeInTheDocument()
+
+    const before = vi.mocked(fetchKidMoney).mock.calls.length
+    const calls = vi.mocked(useAutoRefresh).mock.calls
+    await act(async () => calls[calls.length - 1][1]())
+    await waitFor(() => expect(vi.mocked(fetchKidMoney).mock.calls.length).toBeGreaterThan(before))
   })
 
   it('opens a mission a notification points at with every status shown, and flashes its card', async () => {

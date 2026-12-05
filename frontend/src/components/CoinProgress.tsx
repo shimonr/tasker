@@ -1,4 +1,5 @@
 import type { Allowance } from '../types'
+import { formatMoney } from '../lib/currency'
 import { dayLabel } from '../lib/tasks'
 
 /** How far toward the target, from 0 to 100. No target means no progress; a target of 0 is already reached. */
@@ -18,7 +19,7 @@ interface CoinProgressProps {
 
 /** The gold coin allowance: coins against the target, a progress bar, and when the period resets. */
 export default function CoinProgress({ allowance, viewer }: CoinProgressProps) {
-  const { target, coins, period, period_end, earned } = allowance
+  const { target, coins, period, period_end, earned, amount, currency } = allowance
   const percent = progressPercent(coins, target)
   const status =
     target === null
@@ -49,6 +50,13 @@ export default function CoinProgress({ allowance, viewer }: CoinProgressProps) {
         <div className="h-full rounded-full bg-gradient-to-r from-sunny-300 via-tangy-400 to-leaf-400 transition-all duration-700" style={{ width: `${percent}%` }} />
       </div>
       <p className="mt-2 font-semibold text-grape-900">{status}</p>
+      {target !== null && amount !== null && amount > 0 && (
+        <p className="font-semibold text-leaf-600">
+          {earned
+            ? `${viewer === 'kid' ? 'You earned' : 'Earned'} ${formatMoney(amount, currency)}! 🎉`
+            : `💵 Earn ${formatMoney(amount, currency)} when you reach ${target} ${coinsWord(target)}`}
+        </p>
+      )}
       <p className="text-sm text-grape-700">
         {period === 'month' ? 'Monthly' : 'Weekly'} · Resets on {dayLabel(period_end, { weekday: 'short', month: 'short', day: 'numeric' })}
       </p>

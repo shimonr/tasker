@@ -1,5 +1,5 @@
 import { allowance } from '../test/fixtures'
-import { takeAllowanceCelebration } from './allowance'
+import { celebrationCaption, takeAllowanceCelebration } from './allowance'
 
 const key = (kidId: number, periodStart: string) => `allowance-earned:${kidId}:${periodStart}`
 
@@ -50,5 +50,21 @@ describe('takeAllowanceCelebration', () => {
     expect(takeAllowanceCelebration(4, allowance({ earned: true }), true, storage)).toBe(true)
     expect(storage.setItem).toHaveBeenCalledWith(key(4, '2026-11-16'), 'earned')
     expect(localStorage.getItem(key(4, '2026-11-16'))).toBeNull()
+  })
+})
+
+describe('celebrationCaption', () => {
+  it('names the goal the kid reached', () => {
+    expect(celebrationCaption(allowance({ target: 20, amount: null }))).toBe('You reached your goal of 20 gold coins')
+    expect(celebrationCaption(allowance({ target: null, amount: null }))).toBe('You reached your goal!')
+  })
+
+  it('adds the money the kid earned', () => {
+    expect(celebrationCaption(allowance({ target: 20, amount: 12, currency: 'USD' }))).toBe('You reached your goal of 20 gold coins. You earned $12.00! 🎉')
+    expect(celebrationCaption(allowance({ target: null, amount: 12, currency: 'USD' }))).toBe('You reached your goal! You earned $12.00! 🎉')
+  })
+
+  it('leaves out an amount of 0', () => {
+    expect(celebrationCaption(allowance({ target: 5, amount: 0 }))).toBe('You reached your goal of 5 gold coins')
   })
 })

@@ -75,7 +75,7 @@ export const historyLine = ({ kind, child_name: who }: Pick<StatusLog, 'kind' | 
     case 'declined':
       return who ? `👎 Not this time · ${who}` : '👎 Not this time'
     case 'turn_passed':
-      return who ? `🔁 Turn passed to ${who}` : '🔁 Turn passed'
+      return who ? `🔁 Turn moved from ${who}` : '🔁 Turn moved'
   }
 }
 

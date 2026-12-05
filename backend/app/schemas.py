@@ -1,8 +1,9 @@
 from datetime import date, datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Annotated, List, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator, model_validator
 
 from .timeutil import as_utc
 
@@ -13,6 +14,9 @@ Priority = Literal["Low", "Medium", "High"]
 Password = Annotated[str, Field(min_length=8, max_length=128)]
 Avatar = Annotated[Optional[str], Field(None, max_length=8)]
 Color = Annotated[Optional[str], Field(None, pattern=r"^#[0-9a-fA-F]{6}$")]
+Currency = Literal["HUF", "USD", "ILS", "EUR"]
+# Money is exact (a Decimal, never a float) inside the app and goes out as a JSON number with at most 2 decimals.
+Money = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 
 
 class UserRole(str, Enum):
@@ -218,6 +222,10 @@ class TokenRequest(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: Password
+
+
+class MemberPasswordReset(BaseModel):
+    password: Password
 
 
 class ChildRef(BaseModel):
@@ -482,16 +490,122 @@ class CoinChangeRead(ORMModel):
 class AllowanceTargetUpdate(BaseModel):
     target: Optional[int] = Field(None, ge=0, le=1000)
     period: Literal["week", "month"]
+    # Left out: unchanged. null: clears the amount.
+    amount: Optional[Annotated[Decimal, Field(ge=0, le=10_000_000, decimal_places=2)]] = None
+    currency: Optional[Currency] = None
+
+
+class CurrencyUpdate(BaseModel):
+    currency: Currency
 
 
 class AllowanceRead(BaseModel):
     target: Optional[int] = None
     period: str
+    amount: Optional[Money] = None
+    currency: Currency
     coins: int
     period_start: str
     period_end: str
     earned: bool
     changes: List[CoinChangeRead]
+
+
+MAX_MONEY = 1_000_000_000
+# Amounts in, as exact decimals with at most two places. A parent may enter a negative amount.
+SignedAmount = Annotated[Decimal, Field(ge=-MAX_MONEY, le=MAX_MONEY, decimal_places=2)]
+PositiveAmount = Annotated[Decimal, Field(gt=0, le=MAX_MONEY, decimal_places=2)]
+MoneyReason = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class MoneyTransactionCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    amount: SignedAmount
+    reason: MoneyReason
+
+    @field_validator("amount")
+    @classmethod
+    def not_zero(cls, value: Decimal) -> Decimal:
+        if value == 0:
+            raise ValueError("The amount cannot be zero")
+        return value
+
+
+class MoneyRequestCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    # "claim": the parents owe me. "debt": I owe the parents.
+    direction: Literal["claim", "debt"]
+    amount: PositiveAmount
+    reason: MoneyReason
+
+
+class MoneyDecision(BaseModel):
+    approve: bool
+
+
+class MoneyTransactionRead(BaseModel):
+    id: int
+    amount: Money
+    reason: str
+    status: Literal["pending", "confirmed", "declined"]
+    created_by_name: Optional[str] = None
+    created_by_role: Literal["parent", "child"]
+    created_at: UTCDateTime
+    decided_by_name: Optional[str] = None
+    decided_at: Optional[UTCDateTime] = None
+
+
+class MoneyView(BaseModel):
+    child_id: int
+    currency: Currency
+    balance: Money
+    transactions: List[MoneyTransactionRead]
+
+
+class InvestmentIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
+    principal: Annotated[Decimal, Field(gt=0, le=MAX_MONEY, decimal_places=2)]
+    start_date: date
+    end_date: date
+    # Percent per year, e.g. 5.25
+    annual_rate: Annotated[Decimal, Field(ge=0, le=1000, decimal_places=4)]
+
+    @model_validator(mode="after")
+    def ends_after_it_starts(self):
+        if self.end_date <= self.start_date:
+            raise ValueError("The end date must be after the start date")
+        return self
+
+
+class InvestmentRead(BaseModel):
+    id: int
+    name: str
+    principal: Money
+    start_date: date
+    end_date: date
+    annual_rate: Money  # a plain number of up to 4 decimals, not money
+    created_at: UTCDateTime
+    earned: Money
+    current_value: Money
+    final_value: Money
+    status: Literal["upcoming", "running", "matured"]
+
+
+class InvestmentTotals(BaseModel):
+    principal: Money
+    current_value: Money
+    final_value: Money
+
+
+class InvestmentsView(BaseModel):
+    child_id: int
+    currency: Currency
+    items: List[InvestmentRead]
+    totals: InvestmentTotals
 
 
 NotificationKind = Literal[
@@ -509,6 +623,8 @@ NotificationKind = Literal[
     "allowance_earned",
     "announcement",
     "reply",
+    "money_request",
+    "money_decision",
 ]
 
 
@@ -525,6 +641,12 @@ class NotificationRead(ORMModel):
     can_reply: bool
     quote: Optional[str] = None
     target: Optional[str] = None
+    # What can still be done from the inbox right now: "approve", "decline" and/or "fulfill".
+    actions: List[str] = []
+
+
+class NotificationAction(BaseModel):
+    action: Literal["approve", "decline", "fulfill"]
 
 
 class ReplyIn(BaseModel):

@@ -1,17 +1,21 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { completeOccurrence, completeTask, fetchChildAllowance, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchNotifications, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
+import { completeOccurrence, completeTask, fetchChildAllowance, fetchChildInvestments, fetchChildMoney, fetchChildRedemptions, fetchChildRewards, fetchChildStats, fetchChildTasks, fetchNotifications, fetchPushConfig, redeemReward, suggestMission, suggestReward, updateProfile, updateTaskStatus } from '../api'
 import { useAutoRefresh } from '../lib/autoRefresh'
 import { saveLayout } from '../lib/layout'
 import { fromDateInput, shiftDate, todayInput } from '../lib/tasks'
 import type { Notification } from '../types'
 import ChildDashboard from './ChildDashboard'
+import { investmentsView, moneyView } from '../test/moneyFixtures'
 import { allowance, assignment, childStats, coinChange, leo, mia, occurrence, recurringTask, redemption, reward, rotatingTask, task } from '../test/fixtures'
 
 vi.mock('../api', () => ({
   fetchChildTasks: vi.fn(),
   fetchChildStats: vi.fn(),
   fetchChildAllowance: vi.fn(),
+  fetchChildMoney: vi.fn(),
+  fetchChildInvestments: vi.fn(),
+  addChildMoneyTransaction: vi.fn(),
   fetchChildRewards: vi.fn(),
   fetchChildRedemptions: vi.fn(),
   completeTask: vi.fn(),
@@ -44,6 +48,8 @@ describe('ChildDashboard', () => {
     vi.mocked(fetchChildRewards).mockResolvedValue([])
     vi.mocked(fetchChildRedemptions).mockResolvedValue([])
     vi.mocked(fetchChildAllowance).mockResolvedValue(allowance())
+    vi.mocked(fetchChildMoney).mockResolvedValue(moneyView({ balance: 1200 }))
+    vi.mocked(fetchChildInvestments).mockResolvedValue(investmentsView())
     vi.mocked(completeTask).mockResolvedValue({})
     vi.mocked(completeOccurrence).mockResolvedValue(occurrence(21, '2026-01-03T00:00:00Z'))
     vi.mocked(updateTaskStatus).mockResolvedValue({})
@@ -459,6 +465,14 @@ describe('ChildDashboard', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
 
+    it('names the money earned in the celebration', async () => {
+      vi.mocked(fetchChildAllowance).mockResolvedValueOnce(unearned).mockResolvedValue(allowance({ earned: true, coins: 21, amount: 12, currency: 'USD' }))
+      renderDashboard()
+      await reloadFromMission()
+      const popup = await screen.findByRole('dialog', { name: '🎉 Allowance unlocked! 🪙' })
+      expect(within(popup).getByText('You reached your goal of 20 gold coins. You earned $12.00! 🎉')).toBeInTheDocument()
+    })
+
     it('still celebrates, without a number, when the period has no target', async () => {
       vi.mocked(fetchChildAllowance).mockResolvedValueOnce(unearned).mockResolvedValue(allowance({ earned: true, target: null, coins: 21 }))
       renderDashboard()
@@ -504,6 +518,7 @@ describe('ChildDashboard', () => {
       archived: false,
       can_reply: false,
       target,
+      actions: [],
     })
     /** Records the id of each element the page scrolls to. */
     const scrolledTo = () => {
@@ -601,6 +616,24 @@ describe('ChildDashboard', () => {
       expect(scrolled).toEqual(['kid-gold'])
     })
 
+    it('shows the kid\'s money after the gold coins, loads it again with the dashboard, and a money notification opens it', async () => {
+      localStorage.setItem('section-open:kid-money', 'false')
+      vi.mocked(fetchNotifications).mockImplementation(async (archived) => (archived ? [] : [note('money')]))
+      renderDashboard()
+      const money = await screen.findByRole('button', { name: /💰 My money/ })
+      expect(money).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.getByRole('button', { name: /Gold coins/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      const scrolled = scrolledTo()
+      await userEvent.click(await screen.findByText('Tidy up please'))
+      expect(money).toHaveAttribute('aria-expanded', 'true')
+      expect(await screen.findByText(/You are owed/)).toBeInTheDocument()
+      expect(scrolled).toEqual(['kid-money'])
+      expect(fetchChildMoney).toHaveBeenCalledTimes(1)
+      const calls = vi.mocked(useAutoRefresh).mock.calls
+      await act(async () => calls[calls.length - 1][1]())
+      await waitFor(() => expect(fetchChildMoney).toHaveBeenCalledTimes(2))
+    })
+
     it('an unknown target, or a mission that is not in the list, changes nothing', async () => {
       vi.mocked(fetchChildTasks).mockResolvedValue(sample())
       vi.mocked(fetchNotifications).mockImplementation(async (archived) => (archived ? [] : [note('task:999', 'Gone job'), note('nonsense', 'Mystery')]))
@@ -636,7 +669,7 @@ describe('ChildDashboard', () => {
       expect(await screen.findByRole('button', { name: /My rewards/ })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /My badges/ })).not.toBeInTheDocument()
       const names = screen.getAllByRole('button', { expanded: true }).map((button) => button.textContent?.replace(/➖ Minimize$/, ''))
-      expect(names).toEqual(['🎁 My rewards', '🪙 Gold coins', '🔔 Notifications', '📋 My missions', '🛍️ Reward shop', '💡 Reward ideas'])
+      expect(names).toEqual(['🎁 My rewards', '🪙 Gold coins', '💰 My money', '🔔 Notifications', '📋 My missions', '🛍️ Reward shop', '💡 Reward ideas'])
     })
 
     it('checks the kid\'s data for changes and reloads when something changed', async () => {
@@ -644,7 +677,7 @@ describe('ChildDashboard', () => {
       renderDashboard()
       await screen.findByText('Hi Mia! 👋')
       expect(useAutoRefresh).toHaveBeenCalledWith(
-        ['/child/tasks', '/child/rewards', '/child/redemptions', '/child/stats', '/child/allowance', '/me/notifications'],
+        ['/child/tasks', '/child/rewards', '/child/redemptions', '/child/stats', '/child/allowance', '/child/money', '/child/investments', '/me/notifications'],
         expect.any(Function),
       )
       const calls = vi.mocked(useAutoRefresh).mock.calls

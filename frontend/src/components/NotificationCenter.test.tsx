@@ -1,12 +1,21 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { archiveNotification, dismissNotification, fetchNotifications, replyToNotification, restoreNotification, sendAnnouncement } from '../api'
+import {
+  archiveNotification,
+  dismissNotification,
+  fetchNotifications,
+  notificationAction,
+  replyToNotification,
+  restoreNotification,
+  sendAnnouncement,
+} from '../api'
 import type { Notification, User } from '../types'
 import { leo, mia, parent } from '../test/fixtures'
 import NotificationCenter from './NotificationCenter'
 
 vi.mock('../api', () => ({
   fetchNotifications: vi.fn(),
+  notificationAction: vi.fn(),
   archiveNotification: vi.fn(),
   dismissNotification: vi.fn(),
   restoreNotification: vi.fn(),
@@ -27,6 +36,7 @@ const note = (extra: Partial<Notification> = {}): Notification => ({
   reward_id: null,
   archived: false,
   can_reply: false,
+  actions: [],
   ...extra,
 })
 
@@ -376,6 +386,107 @@ describe('NotificationCenter', () => {
       await userEvent.click(await screen.findByRole('button', { name: '📥 Inbox' }))
       await userEvent.click(await screen.findByRole('button', { name: '✖️ Dismiss' }))
       expect(dismissNotification).toHaveBeenCalledWith(1)
+      expect(onOpen).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('approving, declining and fulfilling from the inbox', () => {
+    const request = (extra: Partial<Notification> = {}) =>
+      note({ id: 4, kind: 'reward_request', title: 'Mia wants Pizza', body: 'Costs 5 coins', target: 'requests', actions: ['fulfill', 'decline'], ...extra })
+
+    beforeEach(() => {
+      vi.mocked(notificationAction).mockImplementation(async (id) => {
+        inbox = inbox.filter((item) => item.id !== id)
+        archive = [...archive, note({ id, archived: true })]
+        return { message: 'Done' }
+      })
+    })
+
+    it('shows no action buttons when the item has none', async () => {
+      renderCenter(parent)
+      const item = await card('Mia wants a star')
+      expect(within(item).queryByRole('group', { name: /Actions for/ })).not.toBeInTheDocument()
+      expect(within(item).queryByRole('button', { name: /Approve|Confirm|Decline|Fulfill/ })).not.toBeInTheDocument()
+    })
+
+    it('does not offer actions on an archived item', async () => {
+      archive = [note({ id: 5, title: 'Old request', archived: true, actions: ['approve'] })]
+      inbox = []
+      renderCenter(parent)
+      await userEvent.click(await screen.findByRole('button', { name: '🗃️ Archived' }))
+      const item = await card('Old request')
+      expect(within(item).queryByRole('button', { name: /Approve/ })).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['approve', 'approval_request', '✅ Approve', 'Approved ✅'],
+      ['approve', 'money_request', '✅ Confirm', 'Confirmed 💰'],
+      ['decline', 'reward_request', '✖️ Decline', 'Declined'],
+      ['fulfill', 'reward_request', '🎁 Fulfill', 'Handed over 🎁'],
+    ] as const)('%s on a %s item says "%s", sends it and toasts "%s"', async (action, kind, label, toast) => {
+      inbox = [request({ kind, actions: [action] })]
+      renderCenter(parent)
+      const item = await card('Mia wants Pizza')
+      expect(within(item).getAllByRole('button', { name: /✅|✖️ Decline|🎁/ })).toHaveLength(1)
+      await userEvent.click(within(item).getByRole('button', { name: label }))
+      expect(notificationAction).toHaveBeenCalledWith(4, action)
+      expect(await screen.findByRole('status')).toHaveTextContent(toast)
+    })
+
+    it('shows every action the item offers', async () => {
+      inbox = [request({ actions: ['approve', 'decline', 'fulfill'] })]
+      renderCenter(parent)
+      const item = await card('Mia wants Pizza')
+      for (const label of ['✅ Approve', '✖️ Decline', '🎁 Fulfill']) expect(within(item).getByRole('button', { name: label })).toBeInTheDocument()
+    })
+
+    it('fetches the lists again, removes the handled item and tells the page', async () => {
+      const onAction = vi.fn()
+      inbox = [request()]
+      render(<NotificationCenter user={parent} onAction={onAction} />)
+      await userEvent.click(within(await card('Mia wants Pizza')).getByRole('button', { name: '🎁 Fulfill' }))
+      await waitFor(() => expect(screen.queryByText('Mia wants Pizza')).not.toBeInTheDocument())
+      expect(fetchNotifications).toHaveBeenCalledTimes(4)
+      expect(onAction).toHaveBeenCalledTimes(1)
+    })
+
+    it('works when the page did not pass onAction', async () => {
+      inbox = [request()]
+      renderCenter(parent)
+      await userEvent.click(within(await card('Mia wants Pizza')).getByRole('button', { name: '✖️ Decline' }))
+      expect(await screen.findByRole('status')).toHaveTextContent('Declined')
+    })
+
+    it('says someone already handled it on a 409, refetches and does not tell the page', async () => {
+      const onAction = vi.fn()
+      inbox = [request()]
+      vi.mocked(notificationAction).mockImplementationOnce(async () => {
+        inbox = []
+        throw Object.assign(new Error('Already handled.'), { status: 409 })
+      })
+      render(<NotificationCenter user={parent} onAction={onAction} />)
+      await userEvent.click(within(await card('Mia wants Pizza')).getByRole('button', { name: '🎁 Fulfill' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Someone already handled this.')
+      await waitFor(() => expect(screen.queryByText('Mia wants Pizza')).not.toBeInTheDocument())
+      expect(onAction).not.toHaveBeenCalled()
+    })
+
+    it('shows the friendly message for other failures and keeps the item and its buttons', async () => {
+      inbox = [request()]
+      vi.mocked(notificationAction).mockRejectedValueOnce(Object.assign(new Error("Can't reach the server. Check your connection and try again."), { status: undefined }))
+      renderCenter(parent)
+      const item = await card('Mia wants Pizza')
+      await userEvent.click(within(item).getByRole('button', { name: '🎁 Fulfill' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the server")
+      expect(within(item).getByRole('button', { name: '🎁 Fulfill' })).toBeEnabled()
+    })
+
+    it('does not open the item’s target when an action is tapped', async () => {
+      const onOpen = vi.fn()
+      inbox = [request()]
+      render(<NotificationCenter user={parent} onOpen={onOpen} />)
+      await userEvent.click(within(await card('Mia wants Pizza')).getByRole('button', { name: '🎁 Fulfill' }))
+      expect(notificationAction).toHaveBeenCalled()
       expect(onOpen).not.toHaveBeenCalled()
     })
   })

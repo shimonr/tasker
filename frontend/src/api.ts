@@ -39,7 +39,15 @@ import type {
   Announcement,
   AnnouncementInput,
   Notification,
+  NotificationAction,
   NotificationSettings,
+  ChildMoneyInput,
+  InvestmentInput,
+  Investment,
+  InvestmentsView,
+  MoneyTransaction,
+  MoneyView,
+  ParentMoneyInput,
 } from './types'
 
 // Same-origin "<base path>/api" by default (nginx or the Vite dev proxy forwards it to the backend).
@@ -114,6 +122,9 @@ export const changePassword = (currentPassword: string, newPassword: string) =>
 export const updateProfile = (profile: ProfileUpdate) => data<User>(api.put('/me/profile', profile))
 export const uploadPhoto = (dataUrl: string) => data<User>(api.put('/me/photo', { data_url: dataUrl }))
 export const removePhoto = () => data<User>(api.delete('/me/photo'))
+/** Has the server turn a HEIC picture into a JPEG (the browser cannot show HEIC). Resolves with the JPEG bytes. */
+export const convertHeic = (file: Blob) =>
+  data<Blob>(api.post('/me/photo/convert', file, { responseType: 'blob', headers: { 'Content-Type': 'application/octet-stream' } }))
 export const fetchHealth = () => data<Health>(api.get('/health'))
 
 export const fetchUsers = () => data<User[]>(api.get('/admin/users'))
@@ -133,6 +144,9 @@ export const createChild = (child: NewChild) => data<User>(api.post('/parent/chi
 export const createParent = (parent: NewParent) => data<User>(api.post('/parent/parents', parent))
 export const updateMember = (memberId: number, member: ProfileUpdate) => data<User>(api.put(`/parent/members/${memberId}`, member))
 export const deleteMember = (memberId: number) => data<Message>(api.delete(`/parent/members/${memberId}`))
+/** A grown-up sets a new password for a kid in the family. */
+export const setMemberPassword = (memberId: number, password: string) =>
+  data<Message>(api.put(`/parent/members/${memberId}/password`, { password }))
 export const fetchParentTasks = () => data<Task[]>(api.get('/parent/tasks'))
 export const fetchStats = () => data<ParentStats>(api.get('/parent/tasks/stats'))
 export const createTask = (task: TaskInput) => data<Task>(api.post('/parent/tasks', task))
@@ -189,10 +203,30 @@ export const fetchNotifications = (archived: boolean) => data<Notification[]>(ap
 export const dismissNotification = (notificationId: number) => data<Message>(api.post(`/me/notifications/${notificationId}/dismiss`))
 export const archiveNotification = (notificationId: number) => data<Notification>(api.post(`/me/notifications/${notificationId}/archive`))
 export const restoreNotification = (notificationId: number) => data<Notification>(api.post(`/me/notifications/${notificationId}/restore`))
+export const notificationAction = (notificationId: number, action: NotificationAction) =>
+  data<Message>(api.post(`/me/notifications/${notificationId}/action`, { action }))
 export const replyToNotification = (notificationId: number, message: string) =>
   data<Message>(api.post(`/me/notifications/${notificationId}/reply`, { message }))
 export const fetchNotificationSettings = () => data<NotificationSettings>(api.get('/me/notification-settings'))
 export const saveNotificationSettings = (settings: NotificationSettings) => data<NotificationSettings>(api.put('/me/notification-settings', settings))
 export const sendAnnouncement = (announcement: AnnouncementInput) => data<Announcement>(api.post('/parent/announcements', announcement))
+
+export const fetchKidMoney = (childId: number) => data<MoneyView>(api.get(`/parent/children/${childId}/money`))
+export const addMoneyTransaction = (childId: number, input: ParentMoneyInput) =>
+  data<MoneyTransaction>(api.post(`/parent/children/${childId}/money/transactions`, input))
+export const decideMoneyTransaction = (transactionId: number, approve: boolean) =>
+  data<MoneyTransaction>(api.post(`/parent/money/transactions/${transactionId}/decide`, { approve }))
+export const fetchKidInvestments = (childId: number) => data<InvestmentsView>(api.get(`/parent/children/${childId}/investments`))
+export const createInvestment = (childId: number, input: InvestmentInput) =>
+  data<Investment>(api.post(`/parent/children/${childId}/investments`, input))
+export const updateInvestment = (investmentId: number, input: InvestmentInput) =>
+  data<Investment>(api.put(`/parent/investments/${investmentId}`, input))
+export const deleteInvestment = (investmentId: number) => data(api.delete(`/parent/investments/${investmentId}`))
+export const setKidCurrency = (childId: number, currency: string) =>
+  data<{ currency: string }>(api.put(`/parent/children/${childId}/currency`, { currency }))
+
+export const fetchChildMoney = () => data<MoneyView>(api.get('/child/money'))
+export const addChildMoneyTransaction = (input: ChildMoneyInput) => data<MoneyTransaction>(api.post('/child/money/transactions', input))
+export const fetchChildInvestments = () => data<InvestmentsView>(api.get('/child/investments'))
 
 export default api

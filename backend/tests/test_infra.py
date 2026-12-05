@@ -39,6 +39,8 @@ def test_upgrade_adds_missing_columns_and_wipes_plaintext_passwords():
         assert column in {c["name"] for c in inspector.get_columns(table)}
     with legacy.connect() as conn:
         assert conn.execute(text("SELECT display_password, token_version FROM users")).one() == (None, 0)
+        # Existing kids get the default currency and no allowance amount.
+        assert conn.execute(text("SELECT currency, allowance_amount FROM users")).one() == ("HUF", None)
         assert conn.execute(text("SELECT title, task_type FROM tasks ORDER BY id")).all() == [("daily", "recurring"), ("once", "adhoc")]
         # Old tasks keep the star count their priority used to earn.
         assert conn.execute(text("SELECT title, stars FROM tasks ORDER BY id")).all() == [("daily", 3), ("once", 2)]
@@ -118,7 +120,7 @@ def test_legacy_admin_is_migrated(db, client, monkeypatch):
 def test_health_and_security_headers(client, monkeypatch):
     monkeypatch.setenv("APP_ENV", "qa")
     response = client.get("/api/health")
-    assert response.json() == {"status": "ok", "version": "0.11.0", "environment": "qa"}
+    assert response.json() == {"status": "ok", "version": "0.12.0", "environment": "qa"}
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
 

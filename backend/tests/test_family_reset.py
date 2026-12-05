@@ -25,6 +25,10 @@ def fill_family(client, family):
     client.post("/api/child/suggestions", json={"title": "Wash the car"}, headers=ben_h)
     client.post("/api/child/reward-suggestions", json={"name": "Bike ride", "cost": 3}, headers=ben_h)
     client.put(f"/api/parent/members/{ann}", json={"avatar": "🦄"}, headers=parent_h)
+    client.put(f"/api/parent/children/{ann}/currency", json={"currency": "EUR"}, headers=parent_h)
+    client.post(f"/api/parent/children/{ann}/money/transactions", json={"amount": 25.5, "reason": "Birthday"}, headers=parent_h)
+    client.post("/api/child/money/transactions", json={"direction": "debt", "amount": 4, "reason": "Borrowed"}, headers=ann_h)
+    client.post(f"/api/parent/children/{ben}/investments", json={"name": "Savings", "principal": 100, "start_date": "2026-01-01", "end_date": "2027-01-01", "annual_rate": 5}, headers=parent_h)
 
 
 @pytest.fixture()
@@ -53,6 +57,8 @@ def family_lists(client, family):
         "suggestions": client.get("/api/parent/suggestions", headers=parent_h).json(),
         "reward_suggestions": client.get("/api/parent/reward-suggestions", headers=parent_h).json(),
         "announcements": client.get("/api/parent/announcements", headers=parent_h).json(),
+        "money": [client.get(f"/api/parent/children/{kid}/money", headers=parent_h).json() for kid in family["kids"]],
+        "investments": [client.get(f"/api/parent/children/{kid}/investments", headers=parent_h).json() for kid in family["kids"]],
         "inboxes": {
             headers["Authorization"]: client.get("/api/me/notifications", headers=headers).json()
             for headers in [parent_h, *family["kid_h"]]
@@ -67,6 +73,7 @@ def test_reset_clears_the_family_history_but_keeps_its_people_and_its_photo(clie
     before = family_lists(client, family)
     assert before["tasks"] and before["rewards"] and before["redemptions"] and before["announcements"]
     assert all(before["inboxes"].values())
+    assert len(before["money"][0]["transactions"]) == 2 and len(before["investments"][1]["items"]) == 1
 
     response = reset(client, family["parent_h"])
 
@@ -79,13 +86,19 @@ def test_reset_clears_the_family_history_but_keeps_its_people_and_its_photo(clie
     assert lists["suggestions"] == [] and lists["reward_suggestions"] == []
     assert lists["announcements"] == []
     assert all(inbox == [] for inbox in lists["inboxes"].values())
+    for view in lists["money"]:
+        assert (view["transactions"], view["balance"]) == ([], 0)
+    assert all(view["items"] == [] and view["totals"]["principal"] == 0 for view in lists["investments"])
+    # Only a reset removes cash flow lines and investments; the kids' currency is kept.
+    assert lists["money"][0]["currency"] == lists["investments"][0]["currency"] == "EUR"
+    assert client.get("/api/child/allowance", headers=family["kid_h"][0]).json()["currency"] == "EUR"
     for headers in family["kid_h"]:
         assert client.get("/api/child/stats", headers=headers).json()["stars"] == 0
         allowance = client.get("/api/child/allowance", headers=headers).json()
         assert (allowance["coins"], allowance["changes"]) == (0, [])
         assert client.get("/api/child/tasks", headers=headers).json() == []
     assert client.get("/api/parent/tasks/stats", headers=family["parent_h"]).json()["total_tasks"] == 0
-    for model in (models.Task, models.TaskAssignment, models.TaskOccurrence, models.TaskEvent, models.CompletionEvent, models.CoinChange, models.Redemption):
+    for model in (models.Task, models.TaskAssignment, models.TaskOccurrence, models.TaskEvent, models.CompletionEvent, models.CoinChange, models.Redemption, models.MoneyTransaction, models.Investment):
         assert db.query(model).count() == 0
 
     # The people stay: their accounts, names, avatars, sign-in details and the family itself.

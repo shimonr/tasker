@@ -97,6 +97,7 @@ export type OpenTarget = { kind: 'task'; taskId: number } | { kind: 'section'; s
 const SECTION_FOR_TARGET = new Map<string, string>([
   ['coins', 'kid-gold'],
   ['allowance', 'kid-gold'],
+  ['money', 'kid-money'],
   ['approvals', 'kid-missions'],
   ['requests', 'kid-rewards'],
   ['ideas', 'kid-suggest'],

@@ -67,12 +67,22 @@ describe('useAutoRefresh', () => {
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   })
 
-  it('does not call onChange on the first check, which only records what the server has', async () => {
+  it('records what the server has as soon as the page opens, without calling onChange', async () => {
     const onChange = vi.fn()
     renderHook(() => useAutoRefresh(['/child/tasks', '/child/stats'], onChange))
-    await wait(30)
+    await wait(0)
     expect(requests.map((request) => request.url)).toEqual(['/api/child/tasks', '/api/child/stats'])
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('notices a change made before the first interval is over', async () => {
+    const onChange = vi.fn()
+    answers['/child/tasks'] = [{ status: 200 }, { status: 200, etag: '"changed"' }]
+    renderHook(() => useAutoRefresh(['/child/tasks'], onChange))
+    await wait(29)
+    expect(onChange).not.toHaveBeenCalled()
+    await wait(1)
+    expect(onChange).toHaveBeenCalledTimes(1)
   })
 
   it('sends the token, and the ETag it remembered, so the server can answer 304', async () => {
@@ -97,7 +107,7 @@ describe('useAutoRefresh', () => {
     answers['/child/tasks'] = [{ status: 200 }, { status: 304 }, { status: 304 }]
     renderHook(() => useAutoRefresh(['/child/tasks'], onChange))
     await wait(30)
-    await wait(60)
+    await wait(30)
     expect(requests).toHaveLength(3)
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -107,7 +117,7 @@ describe('useAutoRefresh', () => {
     answers['/child/tasks'] = [{ status: 200 }, { status: 200, etag: '"new-tasks"' }]
     answers['/child/stats'] = [{ status: 200 }, { status: 200, etag: '"new-stats"' }]
     renderHook(() => useAutoRefresh(['/child/tasks', '/child/stats'], onChange))
-    await wait(30)
+    await wait(0)
     expect(onChange).not.toHaveBeenCalled()
     await wait(30)
     expect(onChange).toHaveBeenCalledTimes(1)
@@ -117,7 +127,6 @@ describe('useAutoRefresh', () => {
     const onChange = vi.fn()
     answers['/child/tasks'] = [{ status: 200 }, { status: 200 }, { status: 200, etag: null }]
     renderHook(() => useAutoRefresh(['/child/tasks'], onChange))
-    await wait(30)
     await wait(30)
     await wait(30)
     expect(requests).toHaveLength(3)
@@ -130,22 +139,37 @@ describe('useAutoRefresh', () => {
     answers['/child/stats'] = [{ status: 200 }, { status: 200, etag: '"new"' }]
     renderHook(() => useAutoRefresh(['/child/tasks', '/child/stats'], onChange))
     await wait(30)
-    await wait(30)
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
   it('does not check while the page is hidden or the device is offline', async () => {
     const onChange = vi.fn()
     renderHook(() => useAutoRefresh(['/child/tasks'], onChange))
+    await wait(0)
+    expect(requests).toHaveLength(1)
     setDocumentHidden(true)
     await wait(60)
     setDocumentHidden(false)
     setOnline(false)
     await wait(60)
-    expect(requests).toHaveLength(0)
+    expect(requests).toHaveLength(1)
     setOnline(true)
     await wait(30)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('checks as soon as the page becomes visible again, and stays quiet when it is hidden', async () => {
+    const onChange = vi.fn()
+    answers['/child/tasks'] = [{ status: 200 }, { status: 200, etag: '"changed"' }]
+    renderHook(() => useAutoRefresh(['/child/tasks'], onChange))
+    await wait(0)
+    setDocumentHidden(true)
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
     expect(requests).toHaveLength(1)
+    setDocumentHidden(false)
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    expect(requests).toHaveLength(2)
+    expect(onChange).toHaveBeenCalledTimes(1)
   })
 
   it('makes no requests at all when the checks are off', async () => {
@@ -157,21 +181,23 @@ describe('useAutoRefresh', () => {
 
   it('uses the new interval straight away when it is changed in settings, and stops when it is set to Off', async () => {
     renderHook(() => useAutoRefresh(['/child/tasks'], vi.fn()))
+    await wait(0)
+    expect(requests).toHaveLength(1)
     act(() => setRefreshSeconds(60))
     await wait(30)
-    expect(requests).toHaveLength(0)
-    await wait(30)
     expect(requests).toHaveLength(1)
+    await wait(30)
+    expect(requests).toHaveLength(2)
     act(() => setRefreshSeconds(0))
     await wait(600)
-    expect(requests).toHaveLength(1)
+    expect(requests).toHaveLength(2)
   })
 
   it('stops checking when the component unmounts', async () => {
     const { unmount } = renderHook(() => useAutoRefresh(['/child/tasks'], vi.fn()))
     unmount()
     await wait(120)
-    expect(requests).toHaveLength(0)
+    expect(requests).toHaveLength(1)
   })
 
   it('calls the latest onChange, without restarting the timer', async () => {
@@ -179,7 +205,7 @@ describe('useAutoRefresh', () => {
     const second = vi.fn()
     answers['/child/tasks'] = [{ status: 200 }, { status: 200, etag: '"changed"' }]
     const { rerender } = renderHook(({ onChange }) => useAutoRefresh(['/child/tasks'], onChange), { initialProps: { onChange: first } })
-    await wait(30)
+    await wait(0)
     rerender({ onChange: second })
     await wait(30)
     expect(first).not.toHaveBeenCalled()

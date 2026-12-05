@@ -1,6 +1,6 @@
 import enum
 
-from sqlalchemy import Boolean, Column, Date, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, Column, Date, DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -73,9 +73,15 @@ class User(Base):
     task_suggestions = relationship("TaskSuggestion", cascade="all, delete-orphan")
     reward_suggestions = relationship("RewardSuggestion", cascade="all, delete-orphan")
     coin_changes = relationship("CoinChange", foreign_keys="CoinChange.child_id", cascade="all, delete-orphan")
+    money_transactions = relationship("MoneyTransaction", foreign_keys="MoneyTransaction.child_id", back_populates="child", cascade="all, delete-orphan")
+    investments = relationship("Investment", cascade="all, delete-orphan")
     # Kids' allowance: the coins a kid should reach each period (null: no target yet).
     allowance_target = Column(Integer, nullable=True)
     allowance_period = Column(String(5), nullable=False, default="week")
+    # The sum paid when the goal is earned, in hundredths of the currency so it stays exact. Null: none set.
+    allowance_amount = Column(BigInteger, nullable=True)
+    # The currency of all of a kid's money: allowance, cash flow and investments.
+    currency = Column(String(3), nullable=False, default="HUF")
     # A profile photo as a data URL (a small, resized JPEG, PNG or WebP). Null: the emoji avatar is used.
     avatar_photo = Column(Text, nullable=True)
     # Parents' email preferences. Each one gates one kind of email; the in-app inbox is always on.
@@ -305,6 +311,58 @@ class CoinChange(Base):
         return self.parent and (self.parent.full_name or self.parent.username)
 
 
+class MoneyTransaction(Base):
+    """One line of a kid's cash flow: what the parents owe the kid (positive) or the kid owes the parents (negative).
+
+    The log is permanent. Nothing edits or deletes a line; only a family reset (or removing the kid) clears it.
+    Amounts are whole hundredths of the kid's currency.
+    """
+
+    __tablename__ = "money_transactions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    child_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount = Column(BigInteger, nullable=False)
+    reason = Column(String(200), nullable=False)
+    # "pending", "confirmed" or "declined"
+    status = Column(String(9), nullable=False, default="pending")
+    created_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    decided_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+
+    child = relationship("User", foreign_keys=[child_id], back_populates="money_transactions")
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    decided_by = relationship("User", foreign_keys=[decided_by_id])
+
+    @property
+    def created_by_name(self):
+        return self.created_by and (self.created_by.full_name or self.created_by.username)
+
+    @property
+    def created_by_role(self):
+        return "child" if self.created_by_id == self.child_id else "parent"
+
+    @property
+    def decided_by_name(self):
+        return self.decided_by and (self.decided_by.full_name or self.decided_by.username)
+
+
+class Investment(Base):
+    """A parent-managed deposit for a kid that earns simple interest. Money in hundredths, the rate in 10,000ths of a percent."""
+
+    __tablename__ = "investments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    child_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(80), nullable=False)
+    principal = Column(BigInteger, nullable=False)
+    start_date = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=False)
+    annual_rate = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
 # The screen a notification of each kind opens when it has no mission or reward of its own.
 NOTIFICATION_SCREENS = {
     "approval_request": "approvals",
@@ -313,6 +371,8 @@ NOTIFICATION_SCREENS = {
     "reward_request": "requests",
     "coin_change": "coins",
     "allowance_earned": "allowance",
+    "money_request": "money",
+    "money_decision": "money",
 }
 
 
@@ -329,6 +389,11 @@ class Notification(Base):
     body = Column(String(1000), nullable=False)
     task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
     reward_id = Column(Integer, ForeignKey("rewards.id", ondelete="SET NULL"), nullable=True)
+    # What an approval, reward or money request is about, so its action can be done from the inbox.
+    # Plain ids without foreign keys: the notification outlives what it points at, and then has no actions.
+    redemption_id = Column(Integer, nullable=True)
+    occurrence_id = Column(Integer, nullable=True)
+    transaction_id = Column(Integer, nullable=True)
     # "active", "archived" or "dismissed" (dismissed ones are hidden for good).
     status = Column(String(10), nullable=False, default="active")
     # A reply keeps the note it answers, so the sender sees what it was about.
@@ -354,7 +419,7 @@ class Notification(Base):
         """Where tapping the notification goes: the mission or reward it is about, else the screen for its kind."""
         if self.task_id is not None:
             return f"task:{self.task_id}"
-        if self.reward_id is not None:
+        if self.reward_id is not None and self.kind != "reward_request":
             return f"reward:{self.reward_id}"
         return NOTIFICATION_SCREENS.get(self.kind)
 

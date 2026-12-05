@@ -1,4 +1,6 @@
-from app import mailer, models
+import pytest
+
+from app import crud, mailer, models
 from conftest import PASSWORD, login, make_user
 
 
@@ -85,3 +87,75 @@ def test_admins_are_not_family_members_to_manage(client, family, db):
     admin = make_user(db, "boss", models.UserRole.admin)
     assert client.delete(f"/api/parent/members/{admin.id}", headers=family["parent_h"]).status_code == 404
     assert client.get("/api/family", headers=login(client, "boss")).status_code == 403
+
+
+# ---------------------------------------------------------------- a parent resets a kid's password
+
+
+def reset_kid_password(client, headers, member_id, password="a-brand-new-one"):
+    return client.put(f"/api/parent/members/{member_id}/password", json={"password": password}, headers=headers)
+
+
+def test_a_parent_resets_a_kids_password_and_the_kid_can_sign_in_with_it(client, family):
+    ann = family["kids"][0]
+
+    response = reset_kid_password(client, family["parent_h"], ann)
+
+    assert (response.status_code, set(response.json())) == (200, {"message"})
+    assert client.post("/api/token", data={"username": "ann", "password": PASSWORD}).status_code == 401
+    assert client.post("/api/token", data={"username": "ann", "password": "a-brand-new-one"}).status_code == 200
+
+
+def test_resetting_a_kids_password_signs_them_out_everywhere_else(client, family):
+    assert client.get("/api/me", headers=family["kid_h"][0]).status_code == 200
+
+    reset_kid_password(client, family["parent_h"], family["kids"][0])
+
+    assert client.get("/api/me", headers=family["kid_h"][0]).status_code == 401
+    assert client.get("/api/me", headers=family["kid_h"][1]).status_code == 200  # other kids and the parent keep their sessions
+    assert client.get("/api/me", headers=family["parent_h"]).status_code == 200
+
+
+def test_it_works_for_a_kid_without_an_email_and_for_one_with_an_email(client, db, family):
+    no_email = crud.add_user(db, email=None, username="tom", full_name="Tom", password=PASSWORD, role=models.UserRole.child, family_id=family["family_id"])
+    with_email = family["kids"][1]
+
+    assert reset_kid_password(client, family["parent_h"], no_email.id).status_code == 200
+    assert reset_kid_password(client, family["parent_h"], with_email).status_code == 200
+    assert client.post("/api/token", data={"username": "tom", "password": "a-brand-new-one"}).status_code == 200
+    assert client.post("/api/token", data={"username": "ben@example.com", "password": "a-brand-new-one"}).status_code == 200
+
+
+@pytest.mark.parametrize("password", ["short", "1234567", ""])
+def test_the_new_password_needs_at_least_eight_characters(client, family, password):
+    assert reset_kid_password(client, family["parent_h"], family["kids"][0], password).status_code == 422
+    assert client.post("/api/token", data={"username": "ann", "password": PASSWORD}).status_code == 200
+
+
+def test_a_password_over_128_characters_is_a_422(client, family):
+    assert reset_kid_password(client, family["parent_h"], family["kids"][0], "x" * 129).status_code == 422
+
+
+def test_a_parent_cannot_reset_a_kid_of_another_family(client, db, family):
+    make_user(db, "dad", models.UserRole.parent)
+
+    assert reset_kid_password(client, login(client, "dad"), family["kids"][0]).status_code == 404
+    assert reset_kid_password(client, family["parent_h"], 99999).status_code == 404
+    assert client.post("/api/token", data={"username": "ann", "password": PASSWORD}).status_code == 200
+
+
+def test_another_parent_or_an_admin_cannot_be_reset_this_way(client, db, family):
+    mum = make_user(db, "mum", models.UserRole.parent, family_id=family["family_id"])
+    admin = make_user(db, "boss", models.UserRole.admin)
+
+    assert reset_kid_password(client, family["parent_h"], mum.id).status_code == 400
+    assert reset_kid_password(client, family["parent_h"], family["parent"]).status_code == 404
+    assert reset_kid_password(client, family["parent_h"], admin.id).status_code == 404
+    assert client.post("/api/token", data={"username": "mum", "password": PASSWORD}).status_code == 200
+
+
+def test_a_kid_cannot_reset_passwords(client, family):
+    assert reset_kid_password(client, family["kid_h"][0], family["kids"][1]).status_code == 403
+    assert reset_kid_password(client, family["kid_h"][0], family["kids"][0]).status_code == 403
+    assert client.put(f"/api/parent/members/{family['kids'][1]}/password", json={"password": "a-brand-new-one"}).status_code == 401
+    assert client.post("/api/token", data={"username": "ben", "password": PASSWORD}).status_code == 200

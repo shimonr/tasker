@@ -65,9 +65,21 @@ describe('AllowanceCard', () => {
     await userEvent.type(within(form).getByLabelText('Gold coins to reach'), '15')
     await userEvent.click(within(form).getByLabelText('🗓️ Month'))
     await userEvent.click(within(form).getByRole('button', { name: '💾 Save target' }))
-    expect(setAllowanceTarget).toHaveBeenCalledWith(mia.id, { target: 15, period: 'month' })
+    expect(setAllowanceTarget).toHaveBeenCalledWith(mia.id, { target: 15, period: 'month', amount: null, currency: 'HUF' })
     expect(run).toHaveBeenCalledWith(expect.any(Function), 'Allowance saved! 🎯')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows each kid’s money and sends a new amount and currency with the target', async () => {
+    const paid = { ...allowances, [mia.id]: allowance({ coins: 12, target: 20, amount: 5000, currency: 'HUF' }) }
+    render(<AllowanceCard kids={kids} allowances={paid} run={run} />)
+    expect(within(kidBlock('Mia')).getByText(/Earn .*Ft when you reach 20 coins/)).toBeInTheDocument()
+    await userEvent.click(within(kidBlock('Mia')).getByRole('button', { name: '🎯 Set target' }))
+    const form = within(screen.getByRole('dialog', { name: 'Allowance for Mia' })).getByRole('form', { name: 'Allowance target' })
+    expect(within(form).getByLabelText('💵 Allowance amount')).toHaveValue(5000)
+    await userEvent.selectOptions(within(form).getByLabelText('Currency'), 'ILS')
+    await userEvent.click(within(form).getByRole('button', { name: '💾 Save target' }))
+    expect(setAllowanceTarget).toHaveBeenCalledWith(mia.id, { target: 20, period: 'week', amount: 5000, currency: 'ILS' })
   })
 
   it('clears a kid’s target when the target is left blank', async () => {
@@ -75,7 +87,7 @@ describe('AllowanceCard', () => {
     await userEvent.click(within(kidBlock('Mia')).getByRole('button', { name: '🎯 Set target' }))
     await userEvent.clear(screen.getByLabelText('Gold coins to reach'))
     await userEvent.click(screen.getByRole('button', { name: '💾 Save target' }))
-    expect(setAllowanceTarget).toHaveBeenCalledWith(mia.id, { target: null, period: 'week' })
+    expect(setAllowanceTarget).toHaveBeenCalledWith(mia.id, { target: null, period: 'week', amount: null, currency: 'HUF' })
   })
 
   it('keeps the target form open when saving fails, and can be closed', async () => {

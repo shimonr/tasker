@@ -111,7 +111,7 @@ describe('LayoutEditor', () => {
     await userEvent.click(screen.getByRole('button', { name: '💾 Save layout' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Layout saved! 🧩')
     const layout = saved('layout:parent')
-    expect(layout.slice(7, 9)).toEqual([
+    expect(layout.slice(8, 10)).toEqual([
       { id: 'parent-shop', visible: true, open: true },
       { id: 'parent-missions', visible: false, open: true },
     ])

@@ -1,4 +1,5 @@
 import type { Allowance } from '../types'
+import { formatMoney } from './currency'
 
 const keyFor = (kidId: number, periodStart: string) => `allowance-earned:${kidId}:${periodStart}`
 
@@ -18,4 +19,11 @@ export function takeAllowanceCelebration(kidId: number, allowance: Allowance, en
   }
   storage.setItem(key, 'earned')
   return enabled && stored === 'open'
+}
+
+/** What the kid's allowance celebration says: the goal reached, and the money earned when there is any. */
+export function celebrationCaption({ target, amount, currency }: Allowance): string {
+  const earned = amount ? ` You earned ${formatMoney(amount, currency)}! 🎉` : ''
+  if (target === null) return `You reached your goal!${earned}`
+  return `You reached your goal of ${target} gold coins${earned && `.${earned}`}`
 }

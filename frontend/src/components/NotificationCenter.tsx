@@ -1,12 +1,31 @@
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useState } from 'react'
-import { archiveNotification, dismissNotification, fetchNotifications, replyToNotification, restoreNotification, sendAnnouncement } from '../api'
+import {
+  archiveNotification,
+  dismissNotification,
+  fetchNotifications,
+  notificationAction,
+  replyToNotification,
+  restoreNotification,
+  sendAnnouncement,
+} from '../api'
+import type { ApiError } from '../api'
 import { KIND_EMOJI, timeAgo } from '../lib/notifications'
-import type { AnnouncementInput, Notification, User } from '../types'
+import type { AnnouncementInput, Notification, NotificationAction, User } from '../types'
 import AnnouncementForm from './AnnouncementForm'
 import CollapsibleSection from './CollapsibleSection'
 import { useToast } from './Toast'
 
 const REPLY_MAX = 500
+
+/** What each action button says. A parent confirms a money request instead of approving it. */
+const actionLabel = (action: NotificationAction, item: Notification) =>
+  action === 'approve' ? (item.kind === 'money_request' ? '✅ Confirm' : '✅ Approve') : action === 'decline' ? '✖️ Decline' : '🎁 Fulfill'
+
+const ACTION_BUTTON: Record<NotificationAction, string> = { approve: 'btn-success', decline: 'btn-danger', fulfill: 'btn-pink' }
+
+/** The toast after an action went through. */
+const actionDone = (action: NotificationAction, item: Notification) =>
+  action === 'approve' ? (item.kind === 'money_request' ? 'Confirmed 💰' : 'Approved ✅') : action === 'decline' ? 'Declined' : 'Handed over 🎁'
 
 interface NotificationItemProps {
   item: Notification
@@ -15,13 +34,16 @@ interface NotificationItemProps {
   onOpen?: (target: string) => void
   /** Resolves true when the reply went out, which closes the reply box. */
   onReply: (message: string) => Promise<boolean>
+  /** Approves, declines or fulfils what the item is about. */
+  onAction: (action: NotificationAction) => Promise<unknown>
   onArchive: () => void
   onRestore: () => void
   onDismiss: () => void
 }
 
 /** One inbox item: its kind, what it says, who and when, and what the reader can do with it. */
-function NotificationItem({ item, archived, onOpen, onReply, onArchive, onRestore, onDismiss }: NotificationItemProps) {
+function NotificationItem({ item, archived, onOpen, onReply, onAction, onArchive, onRestore, onDismiss }: NotificationItemProps) {
+  const [acting, setActing] = useState(false)
   const [replying, setReplying] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -38,6 +60,12 @@ function NotificationItem({ item, archived, onOpen, onReply, onArchive, onRestor
   const cancelReply = () => {
     setReplying(false)
     setDraft('')
+  }
+
+  const act = async (action: NotificationAction) => {
+    setActing(true)
+    await onAction(action)
+    setActing(false)
   }
 
   const sendReply = async (event: FormEvent<HTMLFormElement>) => {
@@ -74,6 +102,16 @@ function NotificationItem({ item, archived, onOpen, onReply, onArchive, onRestor
           </p>
         </div>
       </div>
+
+      {!archived && item.actions.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={`Actions for ${item.title}`}>
+          {item.actions.map((action) => (
+            <button key={action} type="button" className={`${ACTION_BUTTON[action]} btn-sm`} disabled={acting} onClick={() => act(action)}>
+              {actionLabel(action, item)}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="mt-3 flex flex-wrap gap-2">
         {item.can_reply && !archived && !replying && (
@@ -137,13 +175,15 @@ interface NotificationCenterProps {
   members?: User[]
   /** Called with an item's target when it is tapped, so the page can open that task, reward or section. */
   onOpen?: (target: string) => void
+  /** Called after a parent approved, declined or fulfilled something from the inbox, so the page can reload its data. */
+  onAction?: () => void
 }
 
 /**
  * The bundled inbox for parents and kids: what happened, what is waiting for an answer, and the archive.
  * Parents also send announcements from here.
  */
-export default function NotificationCenter({ id = 'notifications', user, members = [], onOpen, defaultOpen }: NotificationCenterProps) {
+export default function NotificationCenter({ id = 'notifications', user, members = [], onOpen, onAction, defaultOpen }: NotificationCenterProps) {
   const [tab, setTab] = useState<'inbox' | 'archived'>('inbox')
   const [inbox, setInbox] = useState<Notification[]>([])
   const [archive, setArchive] = useState<Notification[]>([])
@@ -164,6 +204,18 @@ export default function NotificationCenter({ id = 'notifications', user, members
 
   /** Runs an action, then fetches both lists again so the count and the lists stay true. */
   const run = (action: () => Promise<unknown>, success?: string) => attempt(() => action().then(load), success)
+
+  /** Sends the action, says what happened, and fetches again. "Already handled" is not an error worth shouting about. */
+  const act = async (item: Notification, action: NotificationAction) => {
+    try {
+      await notificationAction(item.id, action)
+      notify(actionDone(action, item))
+      onAction?.()
+    } catch (error) {
+      notify((error as ApiError).status === 409 ? 'Someone already handled this.' : (error as Error).message, 'error')
+    }
+    await attempt(load)
+  }
 
   const announce = async (input: AnnouncementInput) => {
     try {
@@ -226,6 +278,7 @@ export default function NotificationCenter({ id = 'notifications', user, members
                 item={item}
                 archived={archived}
                 onOpen={onOpen}
+                onAction={(action) => act(item, action)}
                 onReply={(message) => run(() => replyToNotification(item.id, message), 'Reply sent! 💬')}
                 onArchive={() => run(() => archiveNotification(item.id))}
                 onRestore={() => run(() => restoreNotification(item.id))}

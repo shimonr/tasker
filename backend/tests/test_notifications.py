@@ -51,7 +51,7 @@ def test_assigning_a_mission_tells_the_kid_who_gave_it(client, family):
     task = create(client, family)
 
     [note] = inbox(client, family["kid_h"][0])
-    assert set(note) == {"id", "kind", "title", "body", "created_at", "from_name", "task_id", "reward_id", "archived", "can_reply", "quote", "target"}
+    assert set(note) == {"id", "kind", "title", "body", "created_at", "from_name", "task_id", "reward_id", "archived", "can_reply", "quote", "target", "actions"}
     assert {k: note[k] for k in ("kind", "title", "body", "from_name", "task_id", "reward_id", "archived", "can_reply", "quote", "target")} == {
         "kind": "mission_assigned",
         "title": "New mission 🎯",
@@ -325,7 +325,7 @@ def test_notifications_point_at_the_mission_reward_or_screen_they_are_about(clie
     assert parent_targets["approval_request"] == f"task:{task['id']}"
     assert parent_targets["mission_idea"] == "suggestions"
     assert parent_targets["reward_idea"] == "ideas"
-    assert parent_targets["reward_request"] == f"reward:{reward['id']}"
+    assert parent_targets["reward_request"] == "requests"
     kid_targets = {n["kind"]: n["target"] for n in inbox(client, family["kid_h"][0])}
     assert kid_targets["mission_assigned"] == f"task:{task['id']}"
     assert kid_targets["approved"] == f"task:{task['id']}"

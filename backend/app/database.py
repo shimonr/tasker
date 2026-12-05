@@ -53,6 +53,11 @@ ADDED_COLUMNS = [
     ("users", "email_allowance", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("notifications", "quote", "TEXT"),
     ("families", "avatar_photo", "TEXT"),
+    ("users", "allowance_amount", "BIGINT"),
+    ("users", "currency", "VARCHAR(3) NOT NULL DEFAULT 'HUF'"),
+    ("notifications", "redemption_id", "INTEGER"),
+    ("notifications", "occurrence_id", "INTEGER"),
+    ("notifications", "transaction_id", "INTEGER"),
 ]
 
 

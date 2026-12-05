@@ -42,6 +42,9 @@ export default function ForgotPasswordPage() {
           </button>
         </form>
       )}
+      <p className="mt-4 rounded-2xl bg-sunny-50 px-4 py-3 text-center text-sm font-semibold text-grape-700">
+        🧒 Kids without an email can't get a link. Ask a grown-up to set a new password for you under Family → Edit.
+      </p>
       <p className="mt-4 text-center">
         <Link to="/login" className="font-semibold text-grape-600 underline underline-offset-4">
           Back to sign in

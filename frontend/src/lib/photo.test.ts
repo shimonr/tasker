@@ -1,7 +1,7 @@
-import heic2any from 'heic2any'
+import { convertHeic } from '../api'
 import { centreSquare, fitPhoto, isPicture, resizePhoto } from './photo'
 
-vi.mock('heic2any', () => ({ default: vi.fn(async () => new Blob(['jpeg'], { type: 'image/jpeg' })) }))
+vi.mock('../api', () => ({ convertHeic: vi.fn(async () => new Blob(['jpeg'], { type: 'image/jpeg' })) }))
 
 const picture = (name: string, type = '') => new File(['picture'], name, { type })
 /** The first bytes of a HEIC file: a box of type ftyp with the brand heic. */
@@ -118,7 +118,7 @@ describe('isPicture', () => {
 
 describe('HEIC pictures', () => {
   beforeEach(() => {
-    vi.mocked(heic2any).mockClear()
+    vi.mocked(convertHeic).mockClear()
     vi.stubGlobal('Image', class { naturalWidth = 100; naturalHeight = 100; onload = () => {}; onerror = () => {}; set src(_: string) { queueMicrotask(() => this.onload()) } })
     URL.createObjectURL = vi.fn(() => 'blob:converted')
     URL.revokeObjectURL = vi.fn()
@@ -131,33 +131,37 @@ describe('HEIC pictures', () => {
     vi.restoreAllMocks()
   })
 
-  it('converts a HEIC picture to JPEG before resizing it', async () => {
+  it('has the server convert a HEIC picture to JPEG before resizing it', async () => {
     const heic = heicPicture('IMG_0001.HEIC')
     expect(await resizePhoto(heic)).toBe('data:image/jpeg;base64,CONVERTED')
-    expect(heic2any).toHaveBeenCalledWith({ blob: heic, toType: 'image/jpeg', quality: 0.9 })
+    expect(convertHeic).toHaveBeenCalledWith(heic)
     expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg' }))
-  })
-
-  it('takes the first picture when the conversion gives several', async () => {
-    vi.mocked(heic2any).mockResolvedValueOnce([new Blob(['first'], { type: 'image/jpeg' }), new Blob(['second'], { type: 'image/jpeg' })])
-    await resizePhoto(heicPicture('burst.heic', 'image/heic'))
-    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ size: 5 }))
   })
 
   it('recognises a HEIC picture saved with a .jpg name by its contents', async () => {
     const mislabeled = heicPicture('IMG_0003.jpg', 'image/jpeg')
     await resizePhoto(mislabeled)
-    expect(heic2any).toHaveBeenCalledWith({ blob: mislabeled, toType: 'image/jpeg', quality: 0.9 })
+    expect(convertHeic).toHaveBeenCalledWith(mislabeled)
   })
 
   it('leaves a JPEG alone even when its name says HEIC', async () => {
     const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])], 'photo.heic', { type: 'image/heic' })
     await resizePhoto(jpeg)
-    expect(heic2any).not.toHaveBeenCalled()
+    expect(convertHeic).not.toHaveBeenCalled()
   })
 
-  it('reports a HEIC picture that cannot be converted', async () => {
-    vi.mocked(heic2any).mockRejectedValueOnce(new Error('bad heic'))
+  it('reports a HEIC picture the server cannot convert', async () => {
+    vi.mocked(convertHeic).mockRejectedValueOnce(Object.assign(new Error("Couldn't read that picture. Try a different one."), { status: 400 }))
     await expect(resizePhoto(heicPicture('broken.heic'))).rejects.toThrow("Couldn't read that picture. Try a different one.")
+  })
+
+  it('reports a failed connection as an unreadable picture', async () => {
+    vi.mocked(convertHeic).mockRejectedValueOnce(new Error("Can't reach the server."))
+    await expect(resizePhoto(heicPicture('offline.heic'))).rejects.toThrow("Couldn't read that picture. Try a different one.")
+  })
+
+  it('says when a HEIC picture is too big for the server', async () => {
+    vi.mocked(convertHeic).mockRejectedValueOnce(Object.assign(new Error('Too large'), { status: 413 }))
+    await expect(resizePhoto(heicPicture('huge.heic'))).rejects.toThrow('That picture is too big. Try a smaller one.')
   })
 })

@@ -61,6 +61,7 @@ describe('api client', () => {
       [() => client.createParent({ full_name: 'P', email: 'p@b.c', password: 'pw' }), 'post', '/parent/parents', { full_name: 'P', email: 'p@b.c', password: 'pw' }],
       [() => client.updateMember(4, { email: null, username: 'kid' }), 'put', '/parent/members/4', { email: null, username: 'kid' }],
       [() => client.deleteMember(4), 'delete', '/parent/members/4'],
+      [() => client.setMemberPassword(4, 'new-secret-pw'), 'put', '/parent/members/4/password', { password: 'new-secret-pw' }],
       [() => client.approveTask(5, 2), 'post', '/parent/tasks/5/approve', { child_id: 2 }],
       [() => client.rejectTask(5, 2), 'post', '/parent/tasks/5/reject', { child_id: 2 }],
       [() => client.approveOccurrence(7), 'post', '/parent/occurrences/7/approve'],
@@ -87,8 +88,35 @@ describe('api client', () => {
       [() => client.redeemReward(4), 'post', '/child/rewards/4/redeem'],
       [() => client.fetchChildRedemptions(), 'get', '/child/redemptions'],
       [() => client.fetchChildAllowance(), 'get', '/child/allowance'],
+      [() => client.fetchKidMoney(4), 'get', '/parent/children/4/money'],
+      [() => client.addMoneyTransaction(4, { amount: -300, reason: 'Broke a cup' }), 'post', '/parent/children/4/money/transactions', { amount: -300, reason: 'Broke a cup' }],
+      [() => client.decideMoneyTransaction(6, true), 'post', '/parent/money/transactions/6/decide', { approve: true }],
+      [() => client.fetchKidInvestments(4), 'get', '/parent/children/4/investments'],
+      [
+        () => client.createInvestment(4, { name: 'Piggy', principal: 1000, start_date: '2026-01-01', end_date: '2026-12-31', annual_rate: 5 }),
+        'post',
+        '/parent/children/4/investments',
+        { name: 'Piggy', principal: 1000, start_date: '2026-01-01', end_date: '2026-12-31', annual_rate: 5 },
+      ],
+      [
+        () => client.updateInvestment(9, { name: 'Piggy', principal: 1000, start_date: '2026-01-01', end_date: '2026-12-31', annual_rate: 5 }),
+        'put',
+        '/parent/investments/9',
+        { name: 'Piggy', principal: 1000, start_date: '2026-01-01', end_date: '2026-12-31', annual_rate: 5 },
+      ],
+      [() => client.deleteInvestment(9), 'delete', '/parent/investments/9'],
+      [() => client.setKidCurrency(4, 'EUR'), 'put', '/parent/children/4/currency', { currency: 'EUR' }],
+      [() => client.fetchChildMoney(), 'get', '/child/money'],
+      [() => client.addChildMoneyTransaction({ direction: 'claim', amount: 500, reason: 'Lent' }), 'post', '/child/money/transactions', { direction: 'claim', amount: 500, reason: 'Lent' }],
+      [() => client.fetchChildInvestments(), 'get', '/child/investments'],
       [() => client.fetchKidAllowance(4), 'get', '/parent/children/4/allowance'],
       [() => client.setAllowanceTarget(4, { target: 20, period: 'month' }), 'put', '/parent/children/4/allowance', { target: 20, period: 'month' }],
+      [
+        () => client.setAllowanceTarget(4, { target: 20, period: 'week', amount: 5000, currency: 'HUF' }),
+        'put',
+        '/parent/children/4/allowance',
+        { target: 20, period: 'week', amount: 5000, currency: 'HUF' },
+      ],
       [() => client.addCoinChange(4, { kind: 'bad', amount: 3, reason: 'Muddy shoes' }), 'post', '/parent/children/4/coin-changes', { kind: 'bad', amount: 3, reason: 'Muddy shoes' }],
       [() => client.deleteCoinChange(9), 'delete', '/parent/coin-changes/9'],
       [() => client.fetchPushConfig(), 'get', '/push/config'],
@@ -97,6 +125,7 @@ describe('api client', () => {
       [() => client.dismissNotification(3), 'post', '/me/notifications/3/dismiss'],
       [() => client.archiveNotification(3), 'post', '/me/notifications/3/archive'],
       [() => client.restoreNotification(3), 'post', '/me/notifications/3/restore'],
+      [() => client.notificationAction(3, 'approve'), 'post', '/me/notifications/3/action', { action: 'approve' }],
       [() => client.replyToNotification(3, 'On my way'), 'post', '/me/notifications/3/reply', { message: 'On my way' }],
       [() => client.fetchNotificationSettings(), 'get', '/me/notification-settings'],
       [
@@ -119,6 +148,15 @@ describe('api client', () => {
     expect(last().params).toEqual({ start: '2026-01-05' })
     await client.fetchWeek()
     expect(last().params).toEqual({ start: undefined })
+  })
+
+  it('posts the raw bytes of a HEIC picture to the server and takes a JPEG blob back', async () => {
+    const jpeg = new Blob(['jpeg'], { type: 'image/jpeg' })
+    reply = { status: 200, data: jpeg }
+    const heic = new Blob(['heic'])
+    await expect(client.convertHeic(heic)).resolves.toBe(jpeg)
+    expect([last().method, last().url, last().responseType, last().data]).toEqual(['post', '/me/photo/convert', 'blob', heic])
+    expect(AxiosHeaders.from(last().headers).get('Content-Type')).toBe('application/octet-stream')
   })
 
   it('asks for the inbox or the archive of notifications', async () => {

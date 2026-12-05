@@ -34,8 +34,9 @@ async function checkPath(path: string, etags: Map<string, string>, token: string
 
 /**
  * Quietly checks the given API paths (e.g. "/child/tasks") every refreshSeconds(), and calls onChange once when any of them
- * has changed since the last check. Nothing is requested while the page is hidden or the device is offline.
- * The first check after mounting only records what the server has now.
+ * has changed since the last check. Nothing is requested while the page is hidden or the device is offline, and a check
+ * runs as soon as the page becomes visible again.
+ * What the server has is recorded right when the page opens, so a change made before the first interval is still noticed.
  */
 export function useAutoRefresh(paths: string[], onChange: () => void): void {
   const [seconds, setSeconds] = useState(refreshSeconds)
@@ -53,13 +54,20 @@ export function useAutoRefresh(paths: string[], onChange: () => void): void {
   const pathKey = paths.join('\n')
   useEffect(() => {
     if (seconds === 0) return
-    const poll = async () => {
-      if (document.hidden || !navigator.onLine) return
+    const poll = async (record = false) => {
+      if (!record && (document.hidden || !navigator.onLine)) return
       const token = localStorage.getItem(TOKEN_KEY)
       const changes = await Promise.all(paths.map((path) => checkPath(path, etags.current, token).catch(() => false)))
       if (changes.includes(true)) latestOnChange.current()
     }
-    const timer = setInterval(poll, seconds * 1000)
-    return () => clearInterval(timer)
+    // The first answer for a path only records its ETag. Do it now, not after the first interval.
+    if (paths.some((path) => !etags.current.has(path))) void poll(true)
+    const timer = setInterval(() => void poll(), seconds * 1000)
+    const onVisible = () => void poll()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [seconds, pathKey])
 }

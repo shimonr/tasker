@@ -20,6 +20,7 @@ import BadgeGrid from '../components/BadgeGrid'
 import CollapsibleSection from '../components/CollapsibleSection'
 import CoinChangeList from '../components/CoinChangeList'
 import CoinProgress from '../components/CoinProgress'
+import MoneySection from '../components/MoneySection'
 import Confetti from '../components/Confetti'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
@@ -33,7 +34,7 @@ import TaskCard from '../components/TaskCard'
 import TaskSections from '../components/TaskSections'
 import { useToast } from '../components/Toast'
 import ViewToggle, { type ViewMode } from '../components/ViewToggle'
-import { takeAllowanceCelebration } from '../lib/allowance'
+import { celebrationCaption, takeAllowanceCelebration } from '../lib/allowance'
 import { takeNewBadges } from '../lib/badges'
 import { useAutoRefresh } from '../lib/autoRefresh'
 import { celebrationsEnabled } from '../lib/celebrations'
@@ -66,6 +67,8 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   const [redemptions, setRedemptions] = useState<Redemption[]>([])
   const [allowance, setAllowance] = useState<Allowance | null>(null)
   const [loaded, setLoaded] = useState(false)
+  /** Raised on every load, so the money section loads its own data again. */
+  const [version, setVersion] = useState(0)
   const [celebrations, setCelebrations] = useState(0)
   const [editingProfile, setEditingProfile] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
@@ -102,13 +105,14 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
     setAllowance(nextAllowance)
     if (takeAllowanceCelebration(user.id, nextAllowance, celebrationsEnabled())) setUnlocked(nextAllowance)
     setLoaded(true)
+    setVersion((n) => n + 1)
   }, [user.id])
 
   useEffect(() => {
     attempt(load)
   }, [attempt, load])
 
-  useAutoRefresh(['/child/tasks', '/child/rewards', '/child/redemptions', '/child/stats', '/child/allowance', '/me/notifications'], load)
+  useAutoRefresh(['/child/tasks', '/child/rewards', '/child/redemptions', '/child/stats', '/child/allowance', '/child/money', '/child/investments', '/me/notifications'], load)
 
   useEffect(() => {
     if (jump) document.getElementById(jump.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -258,8 +262,13 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
             ),
         },
         {
+          id: 'kid-money',
+          render: (open) =>
+            loaded && <MoneySection id="kid-money" viewer="kid" version={version} defaultOpen={open} reveal={revealFor('kid-money')} />,
+        },
+        {
           id: 'kid-notifications',
-          render: (open) => <NotificationCenter id="kid-notifications" user={user} onOpen={openTarget} defaultOpen={open} />,
+          render: (open) => <NotificationCenter id="kid-notifications" user={user} onOpen={openTarget} onAction={load} defaultOpen={open} />,
         },
         {
           id: 'kid-missions',
@@ -360,7 +369,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
           title="🎉 Allowance unlocked! 🪙"
           subtitle="Goal reached"
           emoji="🪙"
-          caption={unlocked.target === null ? 'You reached your goal!' : `You reached your goal of ${unlocked.target} gold coins`}
+          caption={celebrationCaption(unlocked)}
           onClose={() => setUnlocked(null)}
         />
       )}

@@ -259,8 +259,8 @@ describe('historyLine', () => {
     expect(historyLine({ kind: 'approved', child_name: null })).toBe('👍 Approved')
     expect(historyLine({ kind: 'declined', child_name: 'Ann' })).toBe('👎 Not this time · Ann')
     expect(historyLine({ kind: 'declined', child_name: null })).toBe('👎 Not this time')
-    expect(historyLine({ kind: 'turn_passed', child_name: 'Ben' })).toBe('🔁 Turn passed to Ben')
-    expect(historyLine({ kind: 'turn_passed', child_name: null })).toBe('🔁 Turn passed')
+    expect(historyLine({ kind: 'turn_passed', child_name: 'Ben' })).toBe('🔁 Turn moved from Ben')
+    expect(historyLine({ kind: 'turn_passed', child_name: null })).toBe('🔁 Turn moved')
   })
 
   it('has a fixed line for changes that are not about a kid', () => {

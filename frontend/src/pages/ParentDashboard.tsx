@@ -33,6 +33,7 @@ import AllowanceCard from '../components/AllowanceCard'
 import Approvals from '../components/Approvals'
 import CollapsibleSection from '../components/CollapsibleSection'
 import FamilyPanel from '../components/FamilyPanel'
+import MoneySection from '../components/MoneySection'
 import Modal from '../components/Modal'
 import Navbar from '../components/Navbar'
 import NotificationCenter from '../components/NotificationCenter'
@@ -72,6 +73,7 @@ const PLACES: Record<string, Place> = {
   approvals: { section: 'parent-approvals', anchor: 'parent-approvals' },
   coins: { section: 'parent-allowance', anchor: 'parent-allowance' },
   allowance: { section: 'parent-allowance', anchor: 'parent-allowance' },
+  money: { section: 'parent-money', anchor: 'parent-money' },
 }
 
 /** Remembers the missions view (cards or list) in this browser. */
@@ -332,7 +334,7 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
         {
           id: 'parent-notifications',
           render: (open) => (
-            <NotificationCenter id="parent-notifications" user={user} members={family?.members ?? []} onOpen={openTarget} defaultOpen={open} />
+            <NotificationCenter id="parent-notifications" user={user} members={family?.members ?? []} onOpen={openTarget} onAction={load} defaultOpen={open} />
           ),
         },
         {
@@ -346,8 +348,15 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
                       <span className="w-8 text-center text-2xl" aria-hidden="true">
                         {MEDALS[index] ?? avatarFor({ id: entry.child_id, avatar: entry.avatar })}
                       </span>
-                      <span className="min-w-0 flex-1 truncate font-semibold">{entry.name}</span>
-                      <span className="chip bg-sunny-200 text-grape-900">⭐ {entry.stars}</span>
+                      <span className="min-w-0 flex-1 font-semibold">
+                        <span className="block truncate">{entry.name}</span>
+                        <span className="block text-xs font-normal text-grape-700">
+                          earned {entry.stars} · spent {entry.spent}
+                        </span>
+                      </span>
+                      <span className="chip bg-sunny-200 text-grape-900" title="Stars to spend: earned minus spent on rewards">
+                        ⭐ {entry.balance}
+                      </span>
                       <span className="chip bg-tangy-100 text-tangy-600" title="Day streak">
                         🔥 {entry.streak_days}
                       </span>
@@ -399,6 +408,12 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
             <Anchor id="parent-allowance" flashing={flashing}>
               <AllowanceCard kids={kids} allowances={allowances} run={refreshAfter} reveal={revealFor('parent-allowance')} defaultOpen={open} />
             </Anchor>
+          ),
+        },
+        {
+          id: 'parent-money',
+          render: (open) => (
+            <MoneySection id="parent-money" viewer="parent" kids={kids} version={version} defaultOpen={open} reveal={revealFor('parent-money')} />
           ),
         },
         {

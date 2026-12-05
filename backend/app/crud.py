@@ -1,6 +1,7 @@
 import calendar
 import secrets
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Iterable, List, Optional
 
 from sqlalchemy import func
@@ -166,6 +167,9 @@ def delete_user(db: Session, user: models.User) -> None:
     # A coin change a removed parent made stays on the kid's record, just without a name.
     db.query(models.CoinChange).filter(models.CoinChange.parent_id == user.id).update({"parent_id": None})
     db.query(models.TaskOccurrence).filter(models.TaskOccurrence.completed_by == user.id).update({"completed_by": None})
+    # Cash flow lines a removed parent made or decided stay on the kid's log, just without a name.
+    db.query(models.MoneyTransaction).filter(models.MoneyTransaction.created_by_id == user.id).update({"created_by_id": None})
+    db.query(models.MoneyTransaction).filter(models.MoneyTransaction.decided_by_id == user.id).update({"decided_by_id": None})
     # Their inbox goes with them; notes they sent stay in other inboxes without a name. History keeps the line, without the name.
     db.query(models.Notification).filter(models.Notification.recipient_id == user.id).delete()
     db.query(models.Notification).filter(models.Notification.sender_id == user.id).update({"sender_id": None})
@@ -264,6 +268,10 @@ def reset_family(db: Session, family: models.Family) -> None:
     db.query(models.TaskSuggestion).filter(models.TaskSuggestion.family_id == family.id).delete()
     db.query(models.RewardSuggestion).filter(models.RewardSuggestion.family_id == family.id).delete()
     db.query(models.Announcement).filter(models.Announcement.family_id == family.id).delete()
+    # The cash flow log and the investments are permanent: no endpoint edits or deletes them.
+    # This reset (and removing the kid's account) is the only way they are ever removed. The kids' currency stays.
+    db.query(models.MoneyTransaction).filter(models.MoneyTransaction.child_id.in_(member_ids)).delete()
+    db.query(models.Investment).filter(models.Investment.child_id.in_(member_ids)).delete()
     db.commit()
 
 
@@ -812,6 +820,15 @@ def open_occurrences(db: Session, now: datetime) -> List[models.TaskOccurrence]:
 # ---------------------------------------------------------------- allowance
 
 
+def to_minor(amount: Decimal) -> int:
+    """Money is stored as a whole number of hundredths, so sums and interest stay exact."""
+    return int(amount.scaleb(2))
+
+
+def from_minor(minor: int) -> Decimal:
+    return Decimal(minor).scaleb(-2)
+
+
 def period_bounds(period: str, today: date) -> tuple[date, date]:
     """First and last day of the week (Monday to Sunday) or the calendar month that contains `today`."""
     if period == "month":
@@ -838,12 +855,139 @@ def allowance_view(db: Session, child: models.User) -> dict:
     return {
         "target": target,
         "period": child.allowance_period,
+        "amount": None if child.allowance_amount is None else from_minor(child.allowance_amount),
+        "currency": child.currency,
         "coins": coins,
         "period_start": start.isoformat(),
         "period_end": end.isoformat(),
         "earned": target is not None and coins >= target,
         "changes": changes,
     }
+
+
+# ---------------------------------------------------------------- money: cash flow and investments
+
+
+def money_text(minor: int) -> str:
+    """An amount for a message: 20, or 20.50. The sign is left to the wording around it."""
+    amount = from_minor(abs(minor))
+    return f"{amount:.0f}" if minor % 100 == 0 else f"{amount:.2f}"
+
+
+def transaction_view(transaction: models.MoneyTransaction) -> dict:
+    return {
+        "id": transaction.id,
+        "amount": from_minor(transaction.amount),
+        "reason": transaction.reason,
+        "status": transaction.status,
+        "created_by_name": transaction.created_by_name,
+        "created_by_role": transaction.created_by_role,
+        "created_at": transaction.created_at,
+        "decided_by_name": transaction.decided_by_name,
+        "decided_at": transaction.decided_at,
+    }
+
+
+def money_view(db: Session, child: models.User) -> dict:
+    """The cash flow log, newest first with every status. The balance is the sum of the confirmed lines."""
+    transactions = (
+        db.query(models.MoneyTransaction)
+        .filter(models.MoneyTransaction.child_id == child.id)
+        .order_by(models.MoneyTransaction.created_at.desc(), models.MoneyTransaction.id.desc())
+        .all()
+    )
+    balance = sum(t.amount for t in transactions if t.status == "confirmed")
+    return {"child_id": child.id, "currency": child.currency, "balance": from_minor(balance), "transactions": [transaction_view(t) for t in transactions]}
+
+
+def add_transaction(db: Session, child: models.User, amount: int, reason: str, created_by: models.User, status: str) -> models.MoneyTransaction:
+    """Add a line to the log. Lines are only ever added and decided, never edited or deleted."""
+    transaction = models.MoneyTransaction(child_id=child.id, amount=amount, reason=reason, status=status, created_by_id=created_by.id)
+    db.add(transaction)
+    db.commit()
+    db.refresh(transaction)
+    return transaction
+
+
+def get_transaction(db: Session, transaction_id: int) -> Optional[models.MoneyTransaction]:
+    return db.get(models.MoneyTransaction, transaction_id)
+
+
+def decide_transaction(db: Session, transaction: models.MoneyTransaction, parent: models.User, approve: bool) -> models.MoneyTransaction:
+    transaction.status = "confirmed" if approve else "declined"
+    transaction.decided_by_id = parent.id
+    transaction.decided_at = utcnow()
+    db.commit()
+    db.refresh(transaction)
+    return transaction
+
+
+def today() -> date:
+    """The day interest is counted to (UTC). Tests replace this to fix the date."""
+    return utcnow().date()
+
+
+# Simple interest on a 365-day year: principal * (rate / 100) * days / 365, worked out on whole numbers
+# (principal in hundredths, rate in 10,000ths of a percent) so nothing is ever rounded until the last step.
+INTEREST_DIVISOR = 100 * 10_000 * 365
+
+
+def interest(principal: int, rate: int, days: int) -> int:
+    """Interest in hundredths, rounded half up."""
+    return (2 * principal * rate * days + INTEREST_DIVISOR) // (2 * INTEREST_DIVISOR)
+
+
+def investment_view(investment: models.Investment, now: date) -> dict:
+    elapsed = min(max((now - investment.start_date).days, 0), (investment.end_date - investment.start_date).days)
+    earned = interest(investment.principal, investment.annual_rate, elapsed)
+    final = interest(investment.principal, investment.annual_rate, (investment.end_date - investment.start_date).days)
+    status = "upcoming" if now < investment.start_date else "running" if now < investment.end_date else "matured"
+    return {
+        "id": investment.id,
+        "name": investment.name,
+        "principal": from_minor(investment.principal),
+        "start_date": investment.start_date,
+        "end_date": investment.end_date,
+        "annual_rate": Decimal(investment.annual_rate).scaleb(-4),
+        "created_at": investment.created_at,
+        "earned": from_minor(earned),
+        "current_value": from_minor(investment.principal + earned),
+        "final_value": from_minor(investment.principal + final),
+        "status": status,
+    }
+
+
+def investments_view(db: Session, child: models.User) -> dict:
+    investments = (
+        db.query(models.Investment)
+        .filter(models.Investment.child_id == child.id)
+        .order_by(models.Investment.start_date, models.Investment.id)
+        .all()
+    )
+    items = [investment_view(i, today()) for i in investments]
+    totals = {key: sum((item[key] for item in items), Decimal("0.00")) for key in ("principal", "current_value", "final_value")}
+    return {"child_id": child.id, "currency": child.currency, "items": items, "totals": totals}
+
+
+def save_investment(db: Session, investment: models.Investment, data: schemas.InvestmentIn) -> models.Investment:
+    investment.name = data.name
+    investment.principal = to_minor(data.principal)
+    investment.start_date = data.start_date
+    investment.end_date = data.end_date
+    investment.annual_rate = int(data.annual_rate.scaleb(4))
+    db.add(investment)
+    db.commit()
+    db.refresh(investment)
+    return investment
+
+
+def get_investment(db: Session, investment_id: int) -> Optional[models.Investment]:
+    return db.get(models.Investment, investment_id)
+
+
+def delete_investment(db: Session, investment: models.Investment) -> None:
+    db.delete(investment)
+    db.commit()
 
 
 # ---------------------------------------------------------------- inbox, announcements and email settings
@@ -859,6 +1003,9 @@ def notify(
     task_id: Optional[int] = None,
     reward_id: Optional[int] = None,
     quote: Optional[str] = None,
+    redemption_id: Optional[int] = None,
+    occurrence_id: Optional[int] = None,
+    transaction_id: Optional[int] = None,
 ) -> None:
     """Put one notification in each recipient's inbox, then commit."""
     for recipient_id in recipient_ids:
@@ -872,26 +1019,64 @@ def notify(
                 task_id=task_id,
                 reward_id=reward_id,
                 quote=quote,
+                redemption_id=redemption_id,
+                occurrence_id=occurrence_id,
+                transaction_id=transaction_id,
             )
         )
     db.commit()
 
 
+# What a parent can do from the inbox, by kind of notification.
+NOTIFICATION_ACTIONS = {
+    "approval_request": ["approve", "decline"],
+    "reward_request": ["fulfill"],
+    "money_request": ["approve", "decline"],
+}
+
+
+def pending_request(db: Session, notification: models.Notification):
+    """What a request notification is about while it still waits for a decision (the assignment, occurrence,
+    redemption or transaction), otherwise None."""
+    if notification.kind == "approval_request":
+        task = notification.task_id and db.get(models.Task, notification.task_id)
+        if not task:
+            return None
+        if notification.occurrence_id is not None:
+            occurrence = db.get(models.TaskOccurrence, notification.occurrence_id)
+            waiting = occurrence and occurrence.task_id == task.id and occurrence.awaiting_approval and occurrence.completed_by == notification.sender_id
+            return occurrence if waiting else None
+        return next((a for a in task.assignments if a.child_id == notification.sender_id and a.awaiting_approval), None)
+    if notification.kind == "reward_request":
+        redemption = notification.redemption_id and db.get(models.Redemption, notification.redemption_id)
+        return redemption if redemption and redemption.status == models.RedemptionStatus.requested else None
+    transaction = notification.transaction_id and db.get(models.MoneyTransaction, notification.transaction_id)
+    return transaction if transaction and transaction.status == "pending" else None
+
+
+def with_actions(db: Session, notification: models.Notification) -> models.Notification:
+    """Set the notification's `actions`: the ones that are still possible right now."""
+    can_act = notification.kind in NOTIFICATION_ACTIONS and pending_request(db, notification)
+    notification.actions = NOTIFICATION_ACTIONS[notification.kind] if can_act else []
+    return notification
+
+
 def list_notifications(db: Session, user_id: int, archived: bool) -> List[models.Notification]:
     wanted = "archived" if archived else "active"
-    return (
+    notifications = (
         db.query(models.Notification)
         .filter(models.Notification.recipient_id == user_id, models.Notification.status == wanted)
         .order_by(models.Notification.created_at.desc(), models.Notification.id.desc())
         .all()
     )
+    return [with_actions(db, n) for n in notifications]
 
 
 def set_notification_status(db: Session, notification: models.Notification, status: str) -> models.Notification:
     notification.status = status
     db.commit()
     db.refresh(notification)
-    return notification
+    return with_actions(db, notification)
 
 
 def allowance_newly_earned(db: Session, child: models.User) -> bool:
