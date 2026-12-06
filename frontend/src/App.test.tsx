@@ -18,6 +18,7 @@ vi.mock('./api', () => ({
 }))
 vi.mock('./pages/ParentDashboard', () => ({ default: ({ onLogout }: { onLogout: () => void }) => <button onClick={onLogout}>parent page</button> }))
 vi.mock('./pages/ChildDashboard', () => ({ default: () => <p>child page</p> }))
+vi.mock('./pages/SummaryPage', () => ({ default: ({ user }: { user: { role: string } }) => <p>summary page for {user.role}</p> }))
 vi.mock('./pages/AdminPage', () => ({ default: ({ onNewToken }: { onNewToken: (token: string) => void }) => <button onClick={() => onNewToken('rotated')}>admin page</button> }))
 
 const visit = (path: string) => window.history.pushState({}, '', path)
@@ -73,6 +74,34 @@ describe('App', () => {
 
   it('sends signed-out visitors from my account to the log-in page', async () => {
     visit('/account')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Welcome back! 👋' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+  })
+
+  it('opens the summary for a parent and for a kid', async () => {
+    localStorage.setItem(TOKEN_KEY, 'saved')
+    vi.mocked(getMe).mockResolvedValue(parent)
+    visit('/summary')
+    const { unmount } = render(<App />)
+    expect(await screen.findByText('summary page for parent')).toBeInTheDocument()
+    unmount()
+    vi.mocked(getMe).mockResolvedValue(mia)
+    render(<App />)
+    expect(await screen.findByText('summary page for child')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/summary')
+  })
+
+  it('sends an admin from the summary to the admin page, and signed-out visitors to log in', async () => {
+    localStorage.setItem(TOKEN_KEY, 'saved')
+    vi.mocked(getMe).mockResolvedValue(admin)
+    visit('/summary')
+    const { unmount } = render(<App />)
+    expect(await screen.findByText('admin page')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/admin')
+    unmount()
+    localStorage.clear()
+    visit('/summary')
     render(<App />)
     expect(await screen.findByRole('heading', { name: 'Welcome back! 👋' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/login')

@@ -70,12 +70,20 @@ export default function CashFlowTab({ viewer, kidName, currency, transactions, o
           {current.items.map((transaction) => {
             const credit = transaction.amount > 0
             const status = STATUS[transaction.status]
+            const automatic = transaction.created_by_role === 'system'
             return (
               <li key={transaction.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-chunky">
                 <div className="min-w-0 flex-1 basis-48">
-                  <p className="break-words font-bold text-grape-900">{transaction.reason}</p>
+                  <p className="break-words font-bold text-grape-900">
+                    {automatic && (
+                      <span aria-hidden="true" className="mr-1">
+                        🪙
+                      </span>
+                    )}
+                    {transaction.reason}
+                  </p>
                   <p className="text-sm text-grape-700">
-                    {formatDate(transaction.created_at)} · Added by {transaction.created_by_name ?? 'someone'}
+                    {formatDate(transaction.created_at)} · {automatic ? 'Added automatically' : `Added by ${transaction.created_by_name ?? 'someone'}`}
                     {transaction.decided_by_name && ` · Decided by ${transaction.decided_by_name}`}
                   </p>
                 </div>

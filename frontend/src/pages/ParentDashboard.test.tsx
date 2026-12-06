@@ -48,7 +48,7 @@ import { allowance, assignment, coinChange, leo, mia, occurrence, parent, recurr
 /** The props the dashboard gives the notification centre and the family panel, so a test can tap a target or change the user. */
 const seen = vi.hoisted(() => ({
   notification: null as null | { onOpen?: (target: string) => void },
-  family: null as null | { onUserChange?: (user: User) => void },
+  family: null as null | { onUserChange?: (user: User) => void; champions?: unknown[] },
 }))
 
 vi.mock('../components/NotificationCenter', async (importOriginal) => {
@@ -71,6 +71,8 @@ vi.mock('../components/FamilyPanel', async (importOriginal) => {
   }
 })
 
+// The shortcut buttons repeat the section names; the shortcuts have their own tests.
+vi.mock('../components/SegmentShortcuts', () => ({ default: ({ view }: { view: string }) => <p data-testid="segment-shortcuts">{view}</p> }))
 vi.mock('../lib/autoRefresh', () => ({ useAutoRefresh: vi.fn() }))
 
 vi.mock('../api', () => ({
@@ -197,6 +199,9 @@ describe('ParentDashboard', () => {
     expect(screen.getByText('Hello, Mom! 🌈')).toBeInTheDocument()
     expect(screen.getByText('All tasks').previousSibling).toHaveTextContent('3')
     const board = screen.getByRole('list', { name: 'Star champions' })
+    expect(screen.queryByRole('button', { name: /⭐ Star champions/ })).not.toBeInTheDocument()
+    expect(board.closest('[aria-labelledby="family-champions-heading"]')).toBe(screen.getByRole('heading', { name: '⭐ Star champions' }).parentElement)
+    expect(seen.family?.champions).toHaveLength(4)
     expect(within(board).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       '🥇Miaearned 9 · spent 0⭐ 9🔥 2',
       '🥈leoearned 3 · spent 2⭐ 1🔥 0',
@@ -664,6 +669,23 @@ describe('ParentDashboard', () => {
     }
   })
 
+  it('shows the segment shortcuts of the parent page in the top bar', async () => {
+    await renderDashboard()
+    expect(within(screen.getByRole('banner')).getByTestId('segment-shortcuts')).toHaveTextContent('parent')
+  })
+
+  it('opens the missions when a counter is tapped while they are minimized', async () => {
+    localStorage.setItem('section-open:parent-missions', 'false')
+    render(<ParentDashboard user={parent} onLogout={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: /🎯 Missions/ })).toHaveAttribute('aria-expanded', 'false')
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    await userEvent.click(screen.getByRole('button', { name: /^\d+\s*To do$/ }))
+    expect(screen.getByRole('button', { name: /🎯 Missions/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(localStorage.getItem('section-open:parent-missions')).toBe('true')
+    expect(await screen.findByRole('heading', { name: 'Tidy room' })).toBeInTheDocument()
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
   it('approves one kid’s ticket for a mission, and the other kid stays waiting', async () => {
     vi.mocked(fetchParentTasks)
       .mockResolvedValueOnce([task({ assignments: [assignment(mia.id, { awaiting_approval: true }), assignment(leo.id, { awaiting_approval: true })] })])
@@ -803,13 +825,13 @@ describe('ParentDashboard', () => {
     await waitFor(() => expect(document.getElementById('parent-allowance')).toHaveClass('mission-flash'))
   })
 
-  it('shows the money after the allowance, loads it again when the dashboard reloads, and a money notification opens it', async () => {
+  it('shows the money under the rewards, loads it again when the dashboard reloads, and a money notification opens it', async () => {
     localStorage.setItem('section-open:parent-money', 'false')
     await renderDashboard()
     const money = screen.getByRole('button', { name: /💰 Money/ })
     expect(money).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: /🎁 Rewards/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('button', { name: /🪙 Allowance/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByRole('button', { name: /📅 Week at a glance/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     expect(fetchKidMoney).not.toHaveBeenCalledWith(leo.id)
 
     vi.mocked(Element.prototype.scrollIntoView).mockClear()

@@ -9,6 +9,18 @@ describe('layout', () => {
     expect(getLayout('kid')).toEqual(CATALOG.kid.map(({ id }) => ({ id, visible: true, open: true })))
   })
 
+  it('puts the money section right under the rewards, and has no separate star champions section', () => {
+    const ids = (view: 'parent' | 'kid') => CATALOG[view].map(({ id }) => id)
+    expect(ids('parent').indexOf('parent-money')).toBe(ids('parent').indexOf('parent-shop') + 1)
+    expect(ids('kid').indexOf('kid-money')).toBe(ids('kid').indexOf('kid-rewards') + 1)
+    expect(ids('parent')).not.toContain('parent-stats')
+  })
+
+  it('ignores a saved section that no longer exists', () => {
+    localStorage.setItem('layout:parent', JSON.stringify([{ id: 'parent-stats', visible: false, open: false }]))
+    expect(getLayout('parent')).toEqual(CATALOG.parent.map(({ id }) => ({ id, visible: true, open: true })))
+  })
+
   it('merges a saved layout with the catalog and drops unknown ids', () => {
     localStorage.setItem(
       'layout:kid',

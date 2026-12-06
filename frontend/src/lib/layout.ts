@@ -6,25 +6,24 @@ export type LayoutView = 'parent' | 'kid' | 'admin'
 export const CATALOG: Record<LayoutView, { id: string; title: string }[]> = {
   parent: [
     { id: 'parent-notifications', title: '🔔 Notifications' },
-    { id: 'parent-stats', title: '⭐ Star champions' },
     { id: 'parent-approvals', title: '⏳ Waiting for your OK' },
     { id: 'parent-ideas', title: '💡 Ideas from your kids' },
     { id: 'parent-family', title: '🏠 Family' },
     { id: 'parent-allowance', title: '🪙 Allowance' },
-    { id: 'parent-money', title: '💰 Money' },
     { id: 'parent-week', title: '📅 Week at a glance' },
     { id: 'parent-missions', title: '🎯 Missions' },
     { id: 'parent-shop', title: '🎁 Rewards' },
+    { id: 'parent-money', title: '💰 Money' },
   ],
   kid: [
     { id: 'kid-gold', title: '🪙 Gold coins' },
-    { id: 'kid-money', title: '💰 My money' },
     { id: 'kid-notifications', title: '🔔 Notifications' },
     { id: 'kid-missions', title: '📋 My missions' },
     { id: 'kid-shop', title: '🛍️ Reward shop' },
     { id: 'kid-suggest', title: '💡 Reward ideas' },
     { id: 'kid-badges', title: '🏅 My badges' },
     { id: 'kid-rewards', title: '🎁 My rewards' },
+    { id: 'kid-money', title: '💰 My money' },
   ],
   admin: [
     { id: 'admin-create', title: '➕ Add a family member' },

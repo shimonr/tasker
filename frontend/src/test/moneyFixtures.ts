@@ -7,6 +7,7 @@ export const transaction = (extra: Partial<MoneyTransaction> = {}): MoneyTransac
   status: 'confirmed',
   created_by_name: 'Mom Rivera',
   created_by_role: 'parent',
+  source: null,
   created_at: '2026-11-17T18:00:00Z',
   decided_by_name: null,
   decided_at: null,

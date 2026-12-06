@@ -1,18 +1,22 @@
 import { ChangeEvent, useEffect, useState } from 'react'
 import { createParent, deleteFamilyPhoto, deleteMember, getMe, putFamilyPhoto, updateMember } from '../api'
-import type { FamilyView, NewParent, ProfileUpdate, User } from '../types'
+import type { FamilyView, LeaderboardEntry, NewParent, ProfileUpdate, User } from '../types'
 import { isPicture, resizePhoto } from '../lib/photo'
-import { userName } from '../lib/tasks'
+import { avatarFor, userName } from '../lib/tasks'
 import Avatar from './Avatar'
 import AddParentForm from './AddParentForm'
 import CollapsibleSection from './CollapsibleSection'
 import MemberForm from './MemberForm'
 import Modal from './Modal'
 
+const MEDALS = ['🥇', '🥈', '🥉']
+
 interface FamilyPanelProps {
   /** Open unless the layout says otherwise. */
   defaultOpen?: boolean
   family: FamilyView
+  /** The kids ranked by stars, for the Star champions block. */
+  champions?: LeaderboardEntry[]
   currentUserId: number
   run: (action: () => Promise<unknown>, success?: string) => Promise<boolean>
   onNotify: (text: string, kind?: 'success' | 'error') => void
@@ -34,7 +38,7 @@ const emailStatus = (member: User) => {
 }
 
 /** Everyone in the family, the shared invite link, and the parent's tools: add a kid or a parent, edit or remove a member. */
-export default function FamilyPanel({ family, currentUserId, run, onNotify, onAddKid, onUserChange, defaultOpen }: FamilyPanelProps) {
+export default function FamilyPanel({ family, champions = [], currentUserId, run, onNotify, onAddKid, onUserChange, defaultOpen }: FamilyPanelProps) {
   const link = inviteLink(family.invite_code)
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<User | null>(null)
@@ -130,6 +134,36 @@ export default function FamilyPanel({ family, currentUserId, run, onNotify, onAd
             </button>
           )}
         </div>
+      </section>
+      <section aria-labelledby="family-champions-heading" className="mb-5">
+        <h3 id="family-champions-heading" className="mb-2 text-lg text-grape-900">
+          ⭐ Star champions
+        </h3>
+        {champions.length > 0 ? (
+          <ol aria-label="Star champions" className="space-y-2">
+            {champions.map((entry, index) => (
+              <li key={entry.child_id} className="flex items-center gap-3 rounded-2xl bg-sunny-50 px-3 py-2">
+                <span className="w-8 text-center text-2xl" aria-hidden="true">
+                  {MEDALS[index] ?? avatarFor({ id: entry.child_id, avatar: entry.avatar })}
+                </span>
+                <span className="min-w-0 flex-1 font-semibold">
+                  <span className="block truncate">{entry.name}</span>
+                  <span className="block text-xs font-normal text-grape-700">
+                    earned {entry.stars} · spent {entry.spent}
+                  </span>
+                </span>
+                <span className="chip bg-sunny-200 text-grape-900" title="Stars to spend: earned minus spent on rewards">
+                  ⭐ {entry.balance}
+                </span>
+                <span className="chip bg-tangy-100 text-tangy-600" title="Day streak">
+                  🔥 {entry.streak_days}
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-grape-700">Stars appear here as kids finish their tasks.</p>
+        )}
       </section>
       <p className="text-grape-700">Invite another grown-up or a kid with this link. Anyone who has it can join.</p>
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">

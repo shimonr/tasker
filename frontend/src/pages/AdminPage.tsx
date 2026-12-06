@@ -86,7 +86,7 @@ export default function AdminPage({ user, onLogout, onNewToken }: AdminPageProps
 
   return (
     <div className="mx-auto max-w-5xl px-4 pb-16">
-      <Navbar user={user} onLogout={onLogout} />
+      <Navbar user={user} onLogout={onLogout} shortcutsFor="admin" />
       {toast}
       <h1 className="mb-4 text-3xl text-grape-900">🛡️ Family control center</h1>
 

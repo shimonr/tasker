@@ -50,7 +50,7 @@ def test_a_parent_adds_money_at_once_and_the_kid_is_told(client, family):
 
     assert response.status_code == 200, response.text
     line = response.json()
-    assert set(line) == {"id", "amount", "reason", "status", "created_by_name", "created_by_role", "created_at", "decided_by_name", "decided_at"}
+    assert set(line) == {"id", "amount", "reason", "status", "created_by_name", "created_by_role", "source", "created_at", "decided_by_name", "decided_at"}
     assert (line["amount"], line["reason"], line["status"], line["created_by_name"], line["created_by_role"]) == (1500.5, "Pocket money", "confirmed", "Mom", "parent")
     assert (line["decided_by_name"], line["decided_at"]) == (None, None)
     assert parent_view(client, family)["balance"] == 1500.5 == kid_view(client, family)["balance"]

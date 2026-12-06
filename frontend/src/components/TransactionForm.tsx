@@ -29,8 +29,8 @@ export default function TransactionForm({ viewer, kidName, currency, onSubmit, o
   const [saving, setSaving] = useState(false)
   const kid = viewer === 'kid'
   const choices: { value: Direction; label: string }[] = [
-    { value: 'claim', label: kid ? '💰 They owe me' : `💰 They owe ${kidName}` },
-    { value: 'debt', label: kid ? '🧾 I owe them' : `🧾 ${kidName} owes them` },
+    { value: 'claim', label: kid ? '💰 Parents owe me' : `💰 Parents owe ${kidName}` },
+    { value: 'debt', label: kid ? '🧾 I owe the parents' : `🧾 ${kidName} owes parents` },
   ]
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {

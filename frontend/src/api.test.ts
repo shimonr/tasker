@@ -109,6 +109,8 @@ describe('api client', () => {
       [() => client.fetchChildMoney(), 'get', '/child/money'],
       [() => client.addChildMoneyTransaction({ direction: 'claim', amount: 500, reason: 'Lent' }), 'post', '/child/money/transactions', { direction: 'claim', amount: 500, reason: 'Lent' }],
       [() => client.fetchChildInvestments(), 'get', '/child/investments'],
+      [() => client.fetchParentSummary(), 'get', '/parent/summary'],
+      [() => client.fetchChildSummary(), 'get', '/child/summary'],
       [() => client.fetchKidAllowance(4), 'get', '/parent/children/4/allowance'],
       [() => client.setAllowanceTarget(4, { target: 20, period: 'month' }), 'put', '/parent/children/4/allowance', { target: 20, period: 'month' }],
       [

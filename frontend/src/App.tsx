@@ -12,6 +12,7 @@ import LoginPage from './pages/LoginPage'
 import ParentDashboard from './pages/ParentDashboard'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import SignupPage from './pages/SignupPage'
+import SummaryPage from './pages/SummaryPage'
 import VerifyEmailPage from './pages/VerifyEmailPage'
 
 export const TOKEN_KEY = 'tasker_token'
@@ -100,6 +101,10 @@ export default function App() {
         <Route path="/parent" element={page('parent')} />
         <Route path="/child" element={page('child')} />
         <Route path="/admin" element={page('admin')} />
+        <Route
+          path="/summary"
+          element={user && user.role !== 'admin' ? <SummaryPage user={user} onLogout={handleLogout} /> : <Navigate to={user ? homeFor(user.role) : '/login'} replace />}
+        />
         <Route
           path="/account"
           element={user ? <AccountPage user={user} onLogout={handleLogout} onUserChange={setUser} onNewToken={storeToken} /> : <Navigate to="/login" replace />}

@@ -12,8 +12,8 @@ const setup = (viewer: 'parent' | 'kid', currency = 'USD') => {
 describe('TransactionForm', () => {
   it('offers the parent the two directions with the kid name, and sends a claim by default', async () => {
     const { onSubmit } = setup('parent')
-    expect(screen.getByLabelText('💰 They owe Mia')).toBeChecked()
-    expect(screen.getByLabelText('🧾 Mia owes them')).not.toBeChecked()
+    expect(screen.getByLabelText('💰 Parents owe Mia')).toBeChecked()
+    expect(screen.getByLabelText('🧾 Mia owes parents')).not.toBeChecked()
     expect(screen.queryByText('A grown-up will confirm it before it counts.')).not.toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Amount (USD)'), '12.5')
     await userEvent.type(screen.getByLabelText('Reason'), '  Washed the car ')
@@ -21,9 +21,9 @@ describe('TransactionForm', () => {
     expect(onSubmit).toHaveBeenCalledWith({ direction: 'claim', amount: 12.5, reason: 'Washed the car' })
   })
 
-  it('sends a debt when the kid owes them', async () => {
+  it('sends a debt when the kid owes the parents', async () => {
     const { onSubmit } = setup('parent')
-    await userEvent.click(screen.getByLabelText('🧾 Mia owes them'))
+    await userEvent.click(screen.getByLabelText('🧾 Mia owes parents'))
     await userEvent.type(screen.getByLabelText('Amount (USD)'), '3')
     await userEvent.type(screen.getByLabelText('Reason'), 'Broke a cup')
     await userEvent.click(screen.getByRole('button', { name: '💾 Save entry' }))
@@ -32,8 +32,8 @@ describe('TransactionForm', () => {
 
   it('words the choices for the kid and says a grown-up will confirm', async () => {
     const { onSubmit } = setup('kid')
-    expect(screen.getByLabelText('💰 They owe me')).toBeChecked()
-    await userEvent.click(screen.getByLabelText('🧾 I owe them'))
+    expect(screen.getByLabelText('💰 Parents owe me')).toBeChecked()
+    await userEvent.click(screen.getByLabelText('🧾 I owe the parents'))
     expect(screen.getByText('A grown-up will confirm it before it counts.')).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Amount (USD)'), '4')
     await userEvent.type(screen.getByLabelText('Reason'), 'Borrowed a toy')

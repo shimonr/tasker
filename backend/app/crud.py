@@ -882,6 +882,7 @@ def transaction_view(transaction: models.MoneyTransaction) -> dict:
         "status": transaction.status,
         "created_by_name": transaction.created_by_name,
         "created_by_role": transaction.created_by_role,
+        "source": transaction.source,
         "created_at": transaction.created_at,
         "decided_by_name": transaction.decided_by_name,
         "decided_at": transaction.decided_at,
@@ -900,13 +901,33 @@ def money_view(db: Session, child: models.User) -> dict:
     return {"child_id": child.id, "currency": child.currency, "balance": from_minor(balance), "transactions": [transaction_view(t) for t in transactions]}
 
 
-def add_transaction(db: Session, child: models.User, amount: int, reason: str, created_by: models.User, status: str) -> models.MoneyTransaction:
+def add_transaction(
+    db: Session, child: models.User, amount: int, reason: str, created_by: Optional[models.User], status: str, source: Optional[str] = None
+) -> models.MoneyTransaction:
     """Add a line to the log. Lines are only ever added and decided, never edited or deleted."""
-    transaction = models.MoneyTransaction(child_id=child.id, amount=amount, reason=reason, status=status, created_by_id=created_by.id)
+    transaction = models.MoneyTransaction(child_id=child.id, amount=amount, reason=reason, status=status, created_by_id=created_by and created_by.id, source=source)
     db.add(transaction)
     db.commit()
     db.refresh(transaction)
     return transaction
+
+
+def period_label(period: str, start: date, end: date) -> str:
+    if period == "month":
+        return f"{calendar.month_name[start.month]} {start.year}"
+    return f"week {start.day} {calendar.month_abbr[start.month]} to {end.day} {calendar.month_abbr[end.month]}"
+
+
+def pay_allowance(db: Session, child: models.User) -> None:
+    """Once per period, when the kid earned the goal: the parents owe them the allowance. No amount, no line."""
+    if not child.allowance_amount:
+        return
+    view = allowance_view(db, child)
+    source = f"allowance:{view['period_start']}"
+    paid = db.query(models.MoneyTransaction).filter(models.MoneyTransaction.child_id == child.id, models.MoneyTransaction.source == source).count()
+    if not paid:
+        label = period_label(child.allowance_period, date.fromisoformat(view["period_start"]), date.fromisoformat(view["period_end"]))
+        add_transaction(db, child, child.allowance_amount, f"Allowance earned ({label})", None, "confirmed", source)
 
 
 def get_transaction(db: Session, transaction_id: int) -> Optional[models.MoneyTransaction]:
@@ -988,6 +1009,159 @@ def get_investment(db: Session, investment_id: int) -> Optional[models.Investmen
 def delete_investment(db: Session, investment: models.Investment) -> None:
     db.delete(investment)
     db.commit()
+
+
+# ---------------------------------------------------------------- summaries
+
+
+MISSION_KINDS = {models.TaskType.adhoc: "one_time", models.TaskType.recurring: "repeating", models.TaskType.rotating: "turns"}
+OPEN_MISSIONS = 50
+
+
+def mission_state(task: models.Task, child_id: int) -> Optional[tuple[str, Optional[datetime]]]:
+    """How a mission stands for a kid, as the app shows it: ("todo" | "working" | "waiting" | "done", due date).
+    None when it is not the kid's to do right now (a turn that is not theirs, a repeat not yet started or missed)."""
+    mine = next((a for a in task.assignments if a.child_id == child_id), None)
+    if mine is None:
+        return None
+    if task.task_type == models.TaskType.recurring:
+        current = task.occurrences[0] if task.occurrences else None  # the newest occurrence is the current period
+        if current is None or current.status == models.TaskStatus.failed:
+            return None
+        if current.status == models.TaskStatus.completed:
+            return "done", None
+        status, awaiting, due = current.status, current.awaiting_approval, current.occurrence_date
+    elif task.task_type == models.TaskType.rotating and not mine.is_active:
+        return None
+    elif task.task_type == models.TaskType.adhoc and mine.completed:
+        return "done", None
+    else:
+        status, awaiting, due = task.status, mine.awaiting_approval, task.due_date
+    if awaiting:
+        return "waiting", due
+    return ("working" if status == models.TaskStatus.in_progress else "todo"), due
+
+
+def missions_summary(tasks: List[models.Task], child_id: int) -> dict:
+    """A kid's mission counts (overdue and due today leave out missions waiting for a parent) and their open missions,
+    soonest due first, those without a due date last."""
+    today_ = utcnow().date()
+    counts = {"todo": 0, "working": 0, "waiting": 0, "done": 0, "overdue": 0, "due_today": 0}
+    open_missions = []
+    for task in tasks:
+        state = mission_state(task, child_id)
+        if state is None:
+            continue
+        status, due = state
+        counts[status] += 1
+        due = due and as_utc(due)
+        if due and status in ("todo", "working"):
+            counts["overdue"] += due.date() < today_
+            counts["due_today"] += due.date() == today_
+            status = "overdue" if due.date() < today_ else status
+        if status != "done":
+            open_missions.append({"task_id": task.id, "title": task.title, "kind": MISSION_KINDS[task.task_type], "due_date": due, "status": status})
+    open_missions.sort(key=lambda m: (m["due_date"] is None, m["due_date"]))
+    return {"counts": counts, "open": open_missions[:OPEN_MISSIONS]}
+
+
+def allowance_summary(allowance: dict) -> dict:
+    return {key: allowance[key] for key in ("target", "period", "coins", "earned", "amount")}
+
+
+def investment_summaries(child: models.User, investments: dict) -> List[dict]:
+    return [{**item, "currency": child.currency} for item in investments["items"]]
+
+
+def waiting_approvals(tasks: List[models.Task], child_id: int) -> List[models.Task]:
+    """The missions the kid asked a parent to approve, once for each occurrence of a repeating one."""
+    waiting = []
+    for task in tasks:
+        if task.task_type == models.TaskType.recurring:
+            asked = sum(o.awaiting_approval and o.completed_by == child_id for o in task.occurrences)
+        else:
+            asked = sum(a.awaiting_approval and a.child_id == child_id for a in task.assignments)
+        waiting += [task] * asked
+    return waiting
+
+
+def family_summary(db: Session, family: models.Family) -> dict:
+    """The parent's one-page overview: each kid's numbers, what waits for a parent, and the investments."""
+    now = utcnow()
+    tasks = refresh_tasks(db, get_tasks_for_family(db, family.id))
+    kids = sorted(get_children(db, family.id), key=lambda kid: (display_name(kid).casefold(), kid.id))
+    since = (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)  # the last 7 days, today included
+    week = dict(
+        db.query(models.CompletionEvent.child_id, func.count())
+        .filter(models.CompletionEvent.child_id.in_([kid.id for kid in kids]), models.CompletionEvent.completed_at >= since)
+        .group_by(models.CompletionEvent.child_id)
+        .all()
+    )
+    summary = {"generated_at": now, "family_name": family.name, "kids": [], "completed_last_7_days": [], "investments": []}
+    attention = {"approvals": [], "reward_requests": [], "money_requests": [], "mission_ideas": 0, "reward_ideas": 0}
+    for kid in kids:
+        name, stats, money, investments = display_name(kid), get_child_stats(db, kid.id), money_view(db, kid), investments_view(db, kid)
+        summary["kids"].append(
+            {
+                "child_id": kid.id,
+                "name": name,
+                "avatar": kid.avatar,
+                "currency": kid.currency,
+                "stars_earned": stats["stars"],
+                "stars_spent": stats["spent"],
+                "stars_balance": stats["balance"],
+                "streak_days": stats["streak_days"],
+                "badges_earned": sum(badge["earned"] for badge in stats["badges"]),
+                "missions": missions_summary(tasks, kid.id)["counts"],
+                "allowance": allowance_summary(allowance_view(db, kid)),
+                "money_balance": money["balance"],
+                "investments_current_value": investments["totals"]["current_value"],
+                "investments_final_value": investments["totals"]["final_value"],
+            }
+        )
+        attention["approvals"] += [{"child_name": name, "mission_title": task.title, "task_id": task.id} for task in waiting_approvals(tasks, kid.id)]
+        attention["money_requests"] += [{"child_name": name, **{key: t[key] for key in ("amount", "reason", "created_at")}} for t in money["transactions"] if t["status"] == "pending"]
+        summary["completed_last_7_days"].append({"child_name": name, "count": week.get(kid.id, 0)})
+        summary["investments"] += [{**item, "child_name": name} for item in investment_summaries(kid, investments)]
+    attention["reward_requests"] = [
+        {"child_name": r.child_name, "reward_name": r.reward_name, "created_at": r.created_at}
+        for r in list_redemptions(db, family_id=family.id)
+        if r.status == models.RedemptionStatus.requested
+    ]
+    attention["mission_ideas"] = db.query(models.TaskSuggestion).filter(models.TaskSuggestion.family_id == family.id).count()
+    attention["reward_ideas"] = db.query(models.RewardSuggestion).filter(models.RewardSuggestion.family_id == family.id).count()
+    return {**summary, "attention": attention}
+
+
+def child_summary(db: Session, child: models.User) -> dict:
+    """The kid's one-page overview of their own stars, missions, allowance, money, investments and rewards."""
+    stats, money = get_child_stats(db, child.id), money_view(db, child)
+    redemptions = list_redemptions(db, child_id=child.id)
+    return {
+        "generated_at": utcnow(),
+        "name": display_name(child),
+        "currency": child.currency,
+        "stars": {
+            "earned": stats["stars"],
+            "spent": stats["spent"],
+            "balance": stats["balance"],
+            "streak_days": stats["streak_days"],
+            "badges_earned": sum(badge["earned"] for badge in stats["badges"]),
+            "badges_total": len(stats["badges"]),
+        },
+        "missions": missions_summary(refresh_tasks(db, get_tasks_for_child(db, child.id)), child.id),
+        "allowance": allowance_summary(allowance_view(db, child)),
+        "money": {
+            "balance": money["balance"],
+            "pending_count": sum(t["status"] == "pending" for t in money["transactions"]),
+            "recent": money["transactions"][:5],
+        },
+        "investments": investment_summaries(child, investments_view(db, child)),
+        "rewards": {
+            "waiting": [r for r in redemptions if r.status == models.RedemptionStatus.requested],
+            "redeemed_count": sum(r.status == models.RedemptionStatus.fulfilled for r in redemptions),
+        },
+    }
 
 
 # ---------------------------------------------------------------- inbox, announcements and email settings

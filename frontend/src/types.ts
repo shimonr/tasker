@@ -452,7 +452,10 @@ export interface MoneyTransaction {
   status: MoneyStatus
   /** Null when the person who added it was deleted. */
   created_by_name: string | null
-  created_by_role: 'parent' | 'child'
+  /** `system` for the automatic weekly allowance entry. */
+  created_by_role: 'parent' | 'child' | 'system'
+  /** `allowance:<date>` for the automatic allowance entry, otherwise null. */
+  source: string | null
   created_at: string
   decided_by_name: string | null
   decided_at: string | null
@@ -511,4 +514,85 @@ export interface InvestmentsView {
   currency: string
   items: Investment[]
   totals: { principal: number; current_value: number; final_value: number }
+}
+
+/** The summary page (GET /parent/summary and GET /child/summary). */
+export interface MissionCounts {
+  todo: number
+  working: number
+  waiting: number
+  done: number
+  overdue: number
+  due_today: number
+}
+
+export type SummaryPeriod = 'week' | 'month'
+
+export interface SummaryAllowance {
+  target: number | null
+  period: SummaryPeriod | null
+  coins: number
+  earned: boolean
+  amount: number | null
+}
+
+export interface SummaryInvestment {
+  name: string
+  principal: number
+  start_date: string
+  end_date: string
+  annual_rate: number
+  earned: number
+  current_value: number
+  final_value: number
+  status: InvestmentStatus
+  currency: string
+}
+
+export interface ParentSummaryKid {
+  child_id: number
+  name: string
+  avatar: string | null
+  currency: string
+  stars_earned: number
+  stars_spent: number
+  stars_balance: number
+  streak_days: number
+  badges_earned: number
+  missions: MissionCounts
+  allowance: SummaryAllowance
+  money_balance: number
+  investments_current_value: number
+  investments_final_value: number
+}
+
+export interface ParentSummary {
+  /** ISO UTC. */
+  generated_at: string
+  family_name: string
+  kids: ParentSummaryKid[]
+  attention: {
+    approvals: { child_name: string; mission_title: string; task_id: number }[]
+    reward_requests: { child_name: string; reward_name: string; created_at: string }[]
+    money_requests: { child_name: string; amount: number; reason: string; created_at: string }[]
+    mission_ideas: number
+    reward_ideas: number
+  }
+  completed_last_7_days: { child_name: string; count: number }[]
+  investments: (SummaryInvestment & { child_name: string })[]
+}
+
+export interface ChildSummary {
+  generated_at: string
+  name: string
+  currency: string
+  stars: { earned: number; spent: number; balance: number; streak_days: number; badges_earned: number; badges_total: number }
+  missions: {
+    counts: MissionCounts
+    open: { task_id: number; title: string; kind: 'one_time' | 'repeating' | 'turns'; due_date: string | null; status: 'todo' | 'working' | 'waiting' | 'overdue' }[]
+  }
+  allowance: SummaryAllowance
+  money: { balance: number; pending_count: number; recent: MoneyTransaction[] }
+  investments: SummaryInvestment[]
+  rewards: { waiting: { reward_name: string; created_at: string }[]; redeemed_count: number }
 }

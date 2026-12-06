@@ -49,6 +49,7 @@ import WeekChart from '../components/WeekChart'
 import { useFocusFlash, type Focus } from '../components/ListTools'
 import { layoutSections } from '../lib/layout'
 import { useAutoRefresh } from '../lib/autoRefresh'
+import { revealSection } from '../lib/reveal'
 import { avatarFor, nameFor, pendingApprovals, ticketsFor, TICKET_STATUS, TICKET_STATUSES, userName, type PendingApproval, type Ticket, type TicketStatus } from '../lib/tasks'
 
 interface ParentDashboardProps {
@@ -103,7 +104,6 @@ const KIND_FILTERS: { value: TaskType | 'all'; label: string }[] = [
   { value: 'recurring', label: '🔁 Repeating' },
   { value: 'rotating', label: '🔄 Taking turns' },
 ]
-const MEDALS = ['🥇', '🥈', '🥉']
 
 interface FilterRowProps<T extends string | number> {
   label: string
@@ -157,7 +157,6 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
   /** A notification's request to open a section and show a place in it. `n` changes on every tap; it clears after two seconds. */
   const [focus, setFocus] = useState<(Focus & Place) | null>(null)
   const formRef = useRef<HTMLDivElement>(null)
-  const missionsRef = useRef<HTMLDivElement>(null)
   const { toast, attempt, notify } = useToast()
   const cancelDelete = () => setDeleting(null)
   const flashing = useFocusFlash(focus)
@@ -266,7 +265,7 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
 
   const showStatus = (status: StatusFilter) => {
     setStatusFilter(status)
-    missionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    revealSection('parent-missions')
   }
 
   /** From the week chart: show every mission, open the missions list and flash that mission's card. */
@@ -304,7 +303,7 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-16">
-      <Navbar user={user} onLogout={onLogout} />
+      <Navbar user={user} onLogout={onLogout} shortcutsFor="parent" />
       {toast}
 
       <section className="mb-6">
@@ -338,38 +337,6 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
           ),
         },
         {
-          id: 'parent-stats',
-          render: (open) => (
-            <CollapsibleSection id="parent-stats" title="⭐ Star champions" className="card mb-6 border-sunny-200" defaultOpen={open}>
-              {stats && stats.children.length > 0 ? (
-                <ol aria-label="Star champions" className="space-y-2">
-                  {stats.children.map((entry, index) => (
-                    <li key={entry.child_id} className="flex items-center gap-3 rounded-2xl bg-sunny-50 px-3 py-2">
-                      <span className="w-8 text-center text-2xl" aria-hidden="true">
-                        {MEDALS[index] ?? avatarFor({ id: entry.child_id, avatar: entry.avatar })}
-                      </span>
-                      <span className="min-w-0 flex-1 font-semibold">
-                        <span className="block truncate">{entry.name}</span>
-                        <span className="block text-xs font-normal text-grape-700">
-                          earned {entry.stars} · spent {entry.spent}
-                        </span>
-                      </span>
-                      <span className="chip bg-sunny-200 text-grape-900" title="Stars to spend: earned minus spent on rewards">
-                        ⭐ {entry.balance}
-                      </span>
-                      <span className="chip bg-tangy-100 text-tangy-600" title="Day streak">
-                        🔥 {entry.streak_days}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="text-grape-700">Stars appear here as kids finish their tasks.</p>
-              )}
-            </CollapsibleSection>
-          ),
-        },
-        {
           id: 'parent-approvals',
           render: (open) => (
             <Anchor id="parent-approvals" flashing={flashing}>
@@ -392,6 +359,7 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
               <div className="mb-6">
                 <FamilyPanel
                   family={family}
+                  champions={stats?.children}
                   currentUserId={user.id}
                   run={refreshAfter}
                   onNotify={notify}
@@ -423,7 +391,7 @@ export default function ParentDashboard({ user, onLogout, onUserChange }: Parent
         {
           id: 'parent-missions',
           render: (open) => (
-            <div ref={missionsRef} className="mb-6 scroll-mt-24">
+            <div className="mb-6 scroll-mt-24">
               <CollapsibleSection id="parent-missions" title="🎯 Missions" className="card border-grape-100" reveal={flash?.n} defaultOpen={open}>
                 <div ref={formRef} className="mb-6 scroll-mt-24">
                   {formOpen ? (

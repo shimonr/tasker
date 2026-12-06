@@ -234,7 +234,7 @@ describe('MoneySection', () => {
     expect(fetchKidMoney).toHaveBeenCalledTimes(2)
 
     await userEvent.click(screen.getByRole('button', { name: '➕ Add entry' }))
-    await userEvent.click(screen.getByLabelText('🧾 Mia owes them'))
+    await userEvent.click(screen.getByLabelText('🧾 Mia owes parents'))
     await userEvent.type(screen.getByLabelText('Amount (HUF)'), '200')
     await userEvent.type(screen.getByLabelText('Reason'), 'Broke a plate')
     await userEvent.click(screen.getByRole('button', { name: '💾 Save entry' }))
@@ -251,7 +251,7 @@ describe('MoneySection', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('A grown-up will confirm it')
 
     await userEvent.click(screen.getByRole('button', { name: '➕ Add entry' }))
-    await userEvent.click(screen.getByLabelText('🧾 I owe them'))
+    await userEvent.click(screen.getByLabelText('🧾 I owe the parents'))
     await userEvent.type(screen.getByLabelText('Amount (HUF)'), '150')
     await userEvent.type(screen.getByLabelText('Reason'), 'Borrowed a ball')
     await userEvent.click(screen.getByRole('button', { name: '📨 Send' }))

@@ -41,6 +41,19 @@ describe('CashFlowTab', () => {
     expect(screen.getByText('This log is kept forever.')).toBeInTheDocument()
   })
 
+  it('shows the automatic allowance entry as green, added automatically and confirmed', () => {
+    setup('parent', [
+      transaction({ id: 9, amount: 500, reason: 'Weekly allowance', created_by_name: 'Allowance', created_by_role: 'system', source: 'allowance:2026-11-16', decided_by_name: 'Allowance' }),
+    ])
+    const [automatic] = rows()
+    expect(within(automatic).getByText('+' + m(500))).toHaveClass('text-leaf-600')
+    expect(within(automatic).getByText(/Added automatically/)).toBeInTheDocument()
+    expect(automatic).not.toHaveTextContent('Added by')
+    expect(automatic).toHaveTextContent('🪙')
+    expect(within(automatic).getByText('✅ Confirmed')).toBeInTheDocument()
+    expect(within(automatic).queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it('says someone added an entry whose author is gone', () => {
     setup('parent', [transaction({ created_by_name: null })])
     expect(screen.getByText(/Added by someone/)).toBeInTheDocument()
@@ -126,7 +139,7 @@ describe('CashFlowTab', () => {
     const dialog = screen.getByRole('dialog', { name: 'New money entry' })
     expect(within(dialog).getByText('Cash flow')).toBeInTheDocument()
     expect(within(dialog).getByText('A grown-up will confirm it before it counts.')).toBeInTheDocument()
-    await userEvent.click(within(dialog).getByLabelText('🧾 I owe them'))
+    await userEvent.click(within(dialog).getByLabelText('🧾 I owe the parents'))
     await userEvent.type(within(dialog).getByLabelText('Amount (HUF)'), '200')
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Borrowed')
     await userEvent.click(within(dialog).getByRole('button', { name: '📨 Send' }))

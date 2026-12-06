@@ -24,8 +24,10 @@ describe('LayoutEditor', () => {
     renderEditor()
     expect(screen.getByRole('dialog', { name: '🧩 Layout' })).toBeInTheDocument()
     expect(shownTitles()).toEqual(PARENT_TITLES)
-    expect(within(row('⭐ Star champions')).getByRole('button', { name: 'Hide ⭐ Star champions' })).toBeInTheDocument()
-    expect(within(row('⭐ Star champions')).getByRole('button', { name: '📂 Open by default' })).toBeInTheDocument()
+    expect(within(row('🔔 Notifications')).getByRole('button', { name: 'Hide 🔔 Notifications' })).toBeInTheDocument()
+    expect(within(row('🔔 Notifications')).getByRole('button', { name: '📂 Open by default' })).toBeInTheDocument()
+    expect(shownTitles().slice(-2)).toEqual(['🎁 Rewards', '💰 Money'])
+    expect(shownTitles()).not.toContain('⭐ Star champions')
   })
 
   it('uses the kid and admin sections for those users', () => {
@@ -40,6 +42,7 @@ describe('LayoutEditor', () => {
     localStorage.setItem('layout:parent', JSON.stringify([{ id: 'parent-shop', visible: false, open: false }]))
     renderEditor()
     expect(shownTitles()[0]).toBe('🎁 Rewards')
+    expect(shownTitles()[1]).toBe('🔔 Notifications')
     expect(within(row('🎁 Rewards')).getByRole('button', { name: 'Show 🎁 Rewards' })).toBeInTheDocument()
     expect(within(row('🎁 Rewards')).getByRole('button', { name: '📁 Closed by default' })).toBeInTheDocument()
   })
@@ -47,9 +50,9 @@ describe('LayoutEditor', () => {
   it('moves a section up and down with the buttons, and the ends cannot move further', async () => {
     renderEditor()
     expect(within(row('🔔 Notifications')).getByRole('button', { name: 'Move 🔔 Notifications up' })).toBeDisabled()
-    expect(within(row('🎁 Rewards')).getByRole('button', { name: 'Move 🎁 Rewards down' })).toBeDisabled()
+    expect(within(row('💰 Money')).getByRole('button', { name: 'Move 💰 Money down' })).toBeDisabled()
     await userEvent.click(within(row('🏠 Family')).getByRole('button', { name: 'Move 🏠 Family up' }))
-    expect(shownTitles().slice(3, 5)).toEqual(['🏠 Family', '💡 Ideas from your kids'])
+    expect(shownTitles().slice(2, 4)).toEqual(['🏠 Family', '💡 Ideas from your kids'])
     await userEvent.click(within(row('🏠 Family')).getByRole('button', { name: 'Move 🏠 Family down' }))
     expect(shownTitles()).toEqual(PARENT_TITLES)
   })
@@ -65,7 +68,7 @@ describe('LayoutEditor', () => {
     fireEvent.pointerDown(handle, { clientY: 50, pointerId: 1 })
     expect(row('🔔 Notifications')).toHaveClass('shadow-pop')
     fireEvent.pointerMove(window, { clientY: 260, pointerId: 1 })
-    expect(shownTitles().slice(0, 3)).toEqual(['⭐ Star champions', '⏳ Waiting for your OK', '🔔 Notifications'])
+    expect(shownTitles().slice(0, 3)).toEqual(['⏳ Waiting for your OK', '💡 Ideas from your kids', '🔔 Notifications'])
     fireEvent.pointerUp(window, { pointerId: 1 })
     expect(row('🔔 Notifications')).not.toHaveClass('shadow-pop')
     fireEvent.pointerMove(window, { clientY: 0, pointerId: 1 })
@@ -107,15 +110,16 @@ describe('LayoutEditor', () => {
     renderEditor()
     await userEvent.click(within(row('🎁 Rewards')).getByRole('button', { name: 'Move 🎁 Rewards up' }))
     await userEvent.click(within(row('🎯 Missions')).getByRole('button', { name: 'Hide 🎯 Missions' }))
-    await userEvent.click(within(row('⭐ Star champions')).getByRole('button', { name: '📂 Open by default' }))
+    await userEvent.click(within(row('🔔 Notifications')).getByRole('button', { name: '📂 Open by default' }))
     await userEvent.click(screen.getByRole('button', { name: '💾 Save layout' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Layout saved! 🧩')
     const layout = saved('layout:parent')
-    expect(layout.slice(8, 10)).toEqual([
+    expect(layout.slice(6, 8)).toEqual([
       { id: 'parent-shop', visible: true, open: true },
       { id: 'parent-missions', visible: false, open: true },
     ])
-    expect(layout[1]).toEqual({ id: 'parent-stats', visible: true, open: false })
+    expect(layout[0]).toEqual({ id: 'parent-notifications', visible: true, open: false })
+    expect(layout[8]).toEqual({ id: 'parent-money', visible: true, open: true })
     expect(getLayout('parent')).toEqual(layout)
   })
 

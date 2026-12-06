@@ -67,6 +67,40 @@ describe('FamilyPanel', () => {
     expect(members[3]).toHaveTextContent('⏳ Not verified')
   })
 
+  it('shows the star champions after the family photo and before the invite link', () => {
+    const champion = (child_id: number, name: string, stars: number, spent: number, streak_days: number, avatar?: string) => ({
+      child_id,
+      name,
+      avatar,
+      stars,
+      spent,
+      balance: stars - spent,
+      streak_days,
+      completed_count: stars,
+      badges: [],
+    })
+    const champions = [champion(2, 'Mia', 9, 0, 2), champion(3, 'leo', 3, 2, 0), champion(5, 'Zoe', 2, 0, 0), champion(6, 'Max', 0, 0, 0, '🦖')]
+    render(<FamilyPanel family={family} champions={champions} currentUserId={parent.id} run={run} onNotify={vi.fn()} onAddKid={onAddKid} />)
+    const board = screen.getByRole('list', { name: 'Star champions' })
+    expect(within(board).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '🥇Miaearned 9 · spent 0⭐ 9🔥 2',
+      '🥈leoearned 3 · spent 2⭐ 1🔥 0',
+      '🥉Zoeearned 2 · spent 0⭐ 2🔥 0',
+      '🦖Maxearned 0 · spent 0⭐ 0🔥 0',
+    ])
+    expect(screen.getByRole('heading', { name: '⭐ Star champions' })).toBeInTheDocument()
+    const photo = screen.getByRole('heading', { name: '📷 Family photo' })
+    const invite = screen.getByRole('textbox', { name: 'Invite link' })
+    expect(photo.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(board.compareDocumentPosition(invite) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('says stars appear as kids finish tasks when there are no champions yet', () => {
+    renderPanel()
+    expect(screen.getByText('Stars appear here as kids finish their tasks.')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Star champions' })).not.toBeInTheDocument()
+  })
+
   it('shows each member’s photo when they have one, and their emoji otherwise', () => {
     renderPanel([parent, { ...mia, avatar_photo: 'data:image/png;base64,AAAA' }])
     expect(memberRow('Mia')!.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,AAAA')

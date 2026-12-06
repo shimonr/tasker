@@ -208,7 +208,7 @@
     display: none;
   }
 
-  body *:not(:has(#week-chart)):not(#week-chart):not(#week-chart *) {
+  body:not(:has(#summary-page)) *:not(:has(#week-chart)):not(#week-chart):not(#week-chart *) {
     display: none !important;
   }
 
@@ -220,5 +220,106 @@
     border: 0 !important;
     box-shadow: none !important;
     background: #fff !important;
+  }
+}
+
+/* Summary print: the summary page (#summary-page) prints as a plain one-pager on A4. Nothing here applies to other pages. */
+.summary-print-header {
+  display: none;
+}
+
+@media print {
+  /* A named page: A4 only for the summary, so the week chart keeps the paper the person picked. */
+  @page summary {
+    size: A4;
+    margin: 12mm;
+  }
+
+  /* The floating decorations are not part of the summary. */
+  body:has(#summary-page) .pointer-events-none.fixed,
+  #summary-page > header,
+  #summary-page .summary-noprint,
+  #summary-page [role='status'],
+  #summary-page [role='alert'] {
+    display: none !important;
+  }
+
+  #summary-page {
+    page: summary;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    font-size: 8.5pt;
+    line-height: 1.25;
+  }
+
+  #summary-page,
+  #summary-page * {
+    background: #fff !important;
+    color: #000 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* Red and green amounts keep their colour. */
+  #summary-page .sum-pos {
+    color: #15803d !important;
+  }
+
+  #summary-page .sum-neg {
+    color: #b91c1c !important;
+  }
+
+  #summary-page .summary-print-header {
+    display: block;
+    margin: 0 0 4mm;
+    padding-bottom: 1mm;
+    border-bottom: 0.3mm solid #000;
+    font-size: 11pt;
+    font-weight: 700;
+  }
+
+  #summary-page h1 {
+    display: none;
+  }
+
+  #summary-page h2 {
+    margin: 0 0 1mm;
+    font-size: 9.5pt;
+    break-after: avoid;
+  }
+
+  #summary-page .summary-block {
+    margin: 0 0 3mm;
+    break-inside: avoid;
+  }
+
+  #summary-page .summary-scroll {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+  }
+
+  #summary-page table {
+    width: 100%;
+    border-collapse: collapse;
+    white-space: normal;
+    font-size: 8pt;
+  }
+
+  #summary-page th,
+  #summary-page td {
+    position: static !important;
+    min-width: 0 !important;
+    padding: 0.5mm 1.5mm !important;
+    border: 0.2mm solid #666;
+  }
+
+  #summary-page th {
+    font-weight: 700;
+  }
+
+  #summary-page tr {
+    break-inside: avoid;
   }
 }

@@ -37,6 +37,7 @@ import ViewToggle, { type ViewMode } from '../components/ViewToggle'
 import { celebrationCaption, takeAllowanceCelebration } from '../lib/allowance'
 import { takeNewBadges } from '../lib/badges'
 import { useAutoRefresh } from '../lib/autoRefresh'
+import { revealSection } from '../lib/reveal'
 import { celebrationsEnabled } from '../lib/celebrations'
 import { layoutSections } from '../lib/layout'
 import { countMissions, filterMissions, isMissionDone, MISSION_FILTERS, MISSION_STATUSES, openTargetFor, type MissionFilter, type MissionStatus } from '../lib/missionStatus'
@@ -127,7 +128,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
   /** A status button: shows the missions with that status, in the missions section. */
   const showStatus = (status: MissionStatus) => {
     setMissionFilter(status)
-    showSection('kid-missions')
+    revealSection('kid-missions')
   }
 
   /** A notification tap. One mission card is shown in full and flashes; a section opens. Unknown targets do nothing. */
@@ -178,7 +179,7 @@ export default function ChildDashboard({ user, onLogout, onUserChange }: ChildDa
 
   return (
     <div className="mx-auto max-w-5xl px-4 pb-16">
-      <Navbar user={user} onLogout={onLogout} />
+      <Navbar user={user} onLogout={onLogout} shortcutsFor="kid" />
       {toast}
       {celebrations > 0 && <Confetti key={celebrations} />}
 

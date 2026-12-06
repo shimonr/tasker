@@ -48,6 +48,8 @@ import type {
   MoneyTransaction,
   MoneyView,
   ParentMoneyInput,
+  ChildSummary,
+  ParentSummary,
 } from './types'
 
 // Same-origin "<base path>/api" by default (nginx or the Vite dev proxy forwards it to the backend).
@@ -228,5 +230,8 @@ export const setKidCurrency = (childId: number, currency: string) =>
 export const fetchChildMoney = () => data<MoneyView>(api.get('/child/money'))
 export const addChildMoneyTransaction = (input: ChildMoneyInput) => data<MoneyTransaction>(api.post('/child/money/transactions', input))
 export const fetchChildInvestments = () => data<InvestmentsView>(api.get('/child/investments'))
+
+export const fetchParentSummary = () => data<ParentSummary>(api.get('/parent/summary'))
+export const fetchChildSummary = () => data<ChildSummary>(api.get('/child/summary'))
 
 export default api

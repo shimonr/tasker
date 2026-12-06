@@ -224,6 +224,7 @@ def notify_allowance(background: BackgroundTasks, db: Session, child: models.Use
         "Allowance goal reached! 🏆",
         f"{name} reached their goal of {child.allowance_target} coins this {child.allowance_period}.",
     )
+    crud.pay_allowance(db, child)
     for parent in parents:
         if parent.email_allowance:
             background.add_task(mailer.send_allowance_earned, parent.email, parent.full_name, name, child.allowance_target, child.allowance_period)
@@ -642,6 +643,11 @@ def list_parent_tasks(status: str | None = None, child_id: int | None = None, cu
     return crud.refresh_tasks(db, crud.get_tasks_for_family(db, current_user.family_id, status=status, child_id=child_id))
 
 
+@app.get("/api/parent/summary", response_model=schemas.ParentSummary)
+def parent_summary(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return crud.family_summary(db, crud.get_family(db, current_user.family_id))
+
+
 @app.get("/api/parent/tasks/stats", response_model=schemas.ParentStats)
 def parent_task_stats(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     return crud.get_completion_stats(db, current_user.family_id)
@@ -843,6 +849,11 @@ def update_occurrence_status(occurrence_id: int, status_update: schemas.TaskStat
 @app.get("/api/child/tasks", response_model=list[schemas.TaskRead])
 def get_child_tasks(current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
     return crud.refresh_tasks(db, crud.get_tasks_for_child(db, current_user.id))
+
+
+@app.get("/api/child/summary", response_model=schemas.ChildSummary)
+def child_summary(current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    return crud.child_summary(db, current_user)
 
 
 @app.get("/api/child/stats", response_model=schemas.ChildStats)

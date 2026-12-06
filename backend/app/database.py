@@ -58,6 +58,7 @@ ADDED_COLUMNS = [
     ("notifications", "redemption_id", "INTEGER"),
     ("notifications", "occurrence_id", "INTEGER"),
     ("notifications", "transaction_id", "INTEGER"),
+    ("money_transactions", "source", "VARCHAR(40)"),
 ]
 
 

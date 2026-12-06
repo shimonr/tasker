@@ -326,7 +326,10 @@ class MoneyTransaction(Base):
     reason = Column(String(200), nullable=False)
     # "pending", "confirmed" or "declined"
     status = Column(String(9), nullable=False, default="pending")
+    # Null for a line the app adds itself (see `source`), and for one whose parent was removed.
     created_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # What the app added the line for, e.g. "allowance:2026-11-30" (the period's first day). Null for lines people made.
+    source = Column(String(40), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     decided_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
@@ -337,10 +340,14 @@ class MoneyTransaction(Base):
 
     @property
     def created_by_name(self):
+        if self.source:
+            return "Allowance"
         return self.created_by and (self.created_by.full_name or self.created_by.username)
 
     @property
     def created_by_role(self):
+        if self.source:
+            return "system"
         return "child" if self.created_by_id == self.child_id else "parent"
 
     @property

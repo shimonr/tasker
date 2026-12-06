@@ -32,6 +32,8 @@ vi.mock('../api', () => ({
   fetchHealth: vi.fn().mockRejectedValue(new Error('offline')),
 }))
 
+// The shortcut buttons repeat the section names; the shortcuts have their own tests.
+vi.mock('../components/SegmentShortcuts', () => ({ default: ({ view }: { view: string }) => <p data-testid="segment-shortcuts">{view}</p> }))
 vi.mock('../lib/autoRefresh', () => ({ useAutoRefresh: vi.fn() }))
 
 const done = task({ id: 7, title: 'Done chore', assignments: [assignment(mia.id, { completed: true })] })
@@ -559,6 +561,23 @@ describe('ChildDashboard', () => {
       expect(scrolled).toEqual(['kid-missions'])
     })
 
+    it('shows the segment shortcuts of the kid page in the top bar', async () => {
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      renderDashboard()
+      expect(within(screen.getByRole('banner')).getByTestId('segment-shortcuts')).toHaveTextContent('kid')
+    })
+
+    it('a status button opens the missions when they are minimized', async () => {
+      localStorage.setItem('section-open:kid-missions', 'false')
+      vi.mocked(fetchChildTasks).mockResolvedValue(sample())
+      renderDashboard()
+      expect(await screen.findByRole('button', { name: /My missions/ })).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.click(screen.getByRole('button', { name: '⏰ Overdue: 1' }))
+      expect(screen.getByRole('button', { name: /My missions/ })).toHaveAttribute('aria-expanded', 'true')
+      expect(localStorage.getItem('section-open:kid-missions')).toBe('true')
+      expect(screen.getByRole('heading', { name: 'Old job' })).toBeInTheDocument()
+    })
+
     it('the filter chips narrow the missions, and say so when nothing matches', async () => {
       vi.mocked(fetchChildTasks).mockResolvedValue(sample())
       renderDashboard()
@@ -616,13 +635,13 @@ describe('ChildDashboard', () => {
       expect(scrolled).toEqual(['kid-gold'])
     })
 
-    it('shows the kid\'s money after the gold coins, loads it again with the dashboard, and a money notification opens it', async () => {
+    it('shows the kid\'s money under the rewards, loads it again with the dashboard, and a money notification opens it', async () => {
       localStorage.setItem('section-open:kid-money', 'false')
       vi.mocked(fetchNotifications).mockImplementation(async (archived) => (archived ? [] : [note('money')]))
       renderDashboard()
       const money = await screen.findByRole('button', { name: /💰 My money/ })
       expect(money).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.getByRole('button', { name: /Gold coins/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(screen.getByRole('button', { name: /My rewards/ }).compareDocumentPosition(money) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       const scrolled = scrolledTo()
       await userEvent.click(await screen.findByText('Tidy up please'))
       expect(money).toHaveAttribute('aria-expanded', 'true')
@@ -632,6 +651,21 @@ describe('ChildDashboard', () => {
       const calls = vi.mocked(useAutoRefresh).mock.calls
       await act(async () => calls[calls.length - 1][1]())
       await waitFor(() => expect(fetchChildMoney).toHaveBeenCalledTimes(2))
+    })
+
+    it('opens one section after another when notifications are tapped in turn', async () => {
+      localStorage.setItem('section-open:kid-gold', 'false')
+      localStorage.setItem('section-open:kid-money', 'false')
+      vi.mocked(fetchNotifications).mockImplementation(async (archived) =>
+        archived ? [] : [{ ...note('coins', 'Coins news'), id: 10 }, { ...note('money', 'Money news'), id: 11 }],
+      )
+      renderDashboard()
+      const scrolled = scrolledTo()
+      await userEvent.click(await screen.findByText('Coins news'))
+      await userEvent.click(screen.getByText('Money news'))
+      expect(screen.getByRole('button', { name: /Gold coins/ })).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByRole('button', { name: /💰 My money/ })).toHaveAttribute('aria-expanded', 'true')
+      expect(scrolled).toEqual(['kid-gold', 'kid-money'])
     })
 
     it('an unknown target, or a mission that is not in the list, changes nothing', async () => {
@@ -669,7 +703,7 @@ describe('ChildDashboard', () => {
       expect(await screen.findByRole('button', { name: /My rewards/ })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /My badges/ })).not.toBeInTheDocument()
       const names = screen.getAllByRole('button', { expanded: true }).map((button) => button.textContent?.replace(/➖ Minimize$/, ''))
-      expect(names).toEqual(['🎁 My rewards', '🪙 Gold coins', '💰 My money', '🔔 Notifications', '📋 My missions', '🛍️ Reward shop', '💡 Reward ideas'])
+      expect(names).toEqual(['🎁 My rewards', '🪙 Gold coins', '🔔 Notifications', '📋 My missions', '🛍️ Reward shop', '💡 Reward ideas', '💰 My money'])
     })
 
     it('checks the kid\'s data for changes and reloads when something changed', async () => {

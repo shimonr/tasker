@@ -551,7 +551,8 @@ class MoneyTransactionRead(BaseModel):
     reason: str
     status: Literal["pending", "confirmed", "declined"]
     created_by_name: Optional[str] = None
-    created_by_role: Literal["parent", "child"]
+    created_by_role: Literal["parent", "child", "system"]
+    source: Optional[str] = None
     created_at: UTCDateTime
     decided_by_name: Optional[str] = None
     decided_at: Optional[UTCDateTime] = None
@@ -606,6 +607,148 @@ class InvestmentsView(BaseModel):
     currency: Currency
     items: List[InvestmentRead]
     totals: InvestmentTotals
+
+
+class MissionCounts(BaseModel):
+    todo: int
+    working: int
+    waiting: int
+    done: int
+    overdue: int
+    due_today: int
+
+
+class OpenMission(BaseModel):
+    task_id: int
+    title: str
+    kind: Literal["one_time", "repeating", "turns"]
+    due_date: Optional[UTCDateTime] = None
+    status: Literal["todo", "working", "waiting", "overdue"]
+
+
+class AllowanceSummary(BaseModel):
+    target: Optional[int] = None
+    period: Literal["week", "month"]
+    coins: int
+    earned: bool
+    amount: Optional[Money] = None
+
+
+class InvestmentSummary(BaseModel):
+    name: str
+    principal: Money
+    start_date: date
+    end_date: date
+    annual_rate: Money
+    earned: Money
+    current_value: Money
+    final_value: Money
+    status: Literal["upcoming", "running", "matured"]
+    currency: Currency
+
+
+class KidInvestmentSummary(InvestmentSummary):
+    child_name: str
+
+
+class KidSummary(BaseModel):
+    child_id: int
+    name: str
+    avatar: Optional[str] = None
+    currency: Currency
+    stars_earned: int
+    stars_spent: int
+    stars_balance: int
+    streak_days: int
+    badges_earned: int
+    missions: MissionCounts
+    allowance: AllowanceSummary
+    money_balance: Money
+    investments_current_value: Money
+    investments_final_value: Money
+
+
+class ApprovalWaiting(BaseModel):
+    child_name: str
+    mission_title: str
+    task_id: int
+
+
+class RewardRequestWaiting(BaseModel):
+    child_name: str
+    reward_name: str
+    created_at: UTCDateTime
+
+
+class MoneyRequestWaiting(BaseModel):
+    child_name: str
+    amount: Money
+    reason: str
+    created_at: UTCDateTime
+
+
+class Attention(BaseModel):
+    approvals: List[ApprovalWaiting]
+    reward_requests: List[RewardRequestWaiting]
+    money_requests: List[MoneyRequestWaiting]
+    mission_ideas: int
+    reward_ideas: int
+
+
+class CompletedCount(BaseModel):
+    child_name: str
+    count: int
+
+
+class ParentSummary(BaseModel):
+    generated_at: UTCDateTime
+    family_name: str
+    kids: List[KidSummary]
+    attention: Attention
+    completed_last_7_days: List[CompletedCount]
+    investments: List[KidInvestmentSummary]
+
+
+class StarsSummary(BaseModel):
+    earned: int
+    spent: int
+    balance: int
+    streak_days: int
+    badges_earned: int
+    badges_total: int
+
+
+class MissionsSummary(BaseModel):
+    counts: MissionCounts
+    open: List[OpenMission]
+
+
+class MoneySummary(BaseModel):
+    balance: Money
+    pending_count: int
+    recent: List[MoneyTransactionRead]
+
+
+class RewardWaiting(BaseModel):
+    reward_name: str
+    created_at: UTCDateTime
+
+
+class RewardsSummary(BaseModel):
+    waiting: List[RewardWaiting]
+    redeemed_count: int
+
+
+class ChildSummary(BaseModel):
+    generated_at: UTCDateTime
+    name: str
+    currency: Currency
+    stars: StarsSummary
+    missions: MissionsSummary
+    allowance: AllowanceSummary
+    money: MoneySummary
+    investments: List[InvestmentSummary]
+    rewards: RewardsSummary
 
 
 NotificationKind = Literal[
