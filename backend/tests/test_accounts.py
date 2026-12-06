@@ -122,8 +122,8 @@ def test_unverified_signups_are_removed_after_a_week(client, db, monkeypatch):
     stale = make_user(db, "stale", models.UserRole.parent)
     fresh = make_user(db, "fresh", models.UserRole.parent)
     stale.email_verified = fresh.email_verified = False
-    stale.created_at = utcnow() - timedelta(days=8)
-    fresh.created_at = utcnow() - timedelta(days=6)
+    stale.unverified_since = utcnow() - timedelta(days=8)
+    fresh.unverified_since = utcnow() - timedelta(days=6)
     db.commit()
 
     client.post("/api/internal/reminders", headers={"X-Reminder-Token": "cron-secret"})

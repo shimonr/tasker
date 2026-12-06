@@ -43,7 +43,7 @@ def test_bad_or_stale_links_are_rejected(client, db, sent_emails):
     assert verify(client, "not-a-token").status_code == 400
     access = auth.create_access_token(1, "parent", 0)
     assert verify(client, access).status_code == 400  # an access token is not a verification link
-    ghost = auth.create_verify_token(9999, 0)
+    ghost = auth.create_verify_token(9999, 0, "ghost@example.com")
     assert verify(client, ghost).status_code == 400
     maria = crud.get_user_by_email(db, "maria@example.com")
     crud.set_password(db, maria, "changed-pass-1")  # bumps the token version, so old links stop working
@@ -79,9 +79,9 @@ def test_resend_only_helps_accounts_that_still_need_confirming(client, db, sent_
     assert [name for name, _ in sent_emails] == ["send_verification"]
     for _ in range(4):
         client.post("/api/auth/resend-verification", json={"email": "maria@example.com"})
-    assert len(sent_emails) == 5  # the sixth request within the hour is not sent
+    assert len(sent_emails) == 2  # an address gets 3 mails an hour from the app, the sign-up one (cleared above) included
     assert client.post("/api/auth/resend-verification", json={"email": "maria@example.com"}).json() == {"message": generic}
-    assert len(sent_emails) == 5
+    assert len(sent_emails) == 2
 
 
 def test_resetting_the_password_also_confirms_the_email(client, db):

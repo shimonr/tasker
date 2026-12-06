@@ -16,6 +16,8 @@ export interface User {
   /** The family's picture as a data URL, shown in the top bar in place of the 🎈. */
   family_photo?: string | null
   color?: string | null
+  /** True for the parent who created the family: only they may reset it, change the invite link, or manage other parents. */
+  is_family_owner?: boolean
   email_verified: boolean
 }
 
@@ -59,6 +61,8 @@ export interface FamilyView {
   id: number
   name: string
   invite_code: string
+  /** The id of the parent who owns the family. */
+  owner_id?: number
   members: User[]
   /** The family's picture as a data URL, or null for the 🏠 placeholder. */
   avatar_photo?: string | null

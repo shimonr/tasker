@@ -11,14 +11,14 @@ def test_a_get_returns_a_strong_etag_of_its_body_and_a_matching_tag_gets_304(cli
     etag = first.headers["ETag"]
     assert STRONG_ETAG.match(etag)
     assert etag == f'"{hashlib.sha256(first.content).hexdigest()}"'
-    assert first.headers["Cache-Control"] == "no-cache"
+    assert first.headers["Cache-Control"] == "private, no-store"
 
     again = client.get("/api/parent/rewards", headers={**headers, "If-None-Match": etag})
 
     assert again.status_code == 304
     assert again.content == b""
     assert again.headers["ETag"] == etag
-    assert again.headers["Cache-Control"] == "no-cache"
+    assert again.headers["Cache-Control"] == "private, no-store"
 
 
 def test_a_change_in_the_data_gives_a_new_tag_and_the_old_tag_is_answered_in_full(client, family):

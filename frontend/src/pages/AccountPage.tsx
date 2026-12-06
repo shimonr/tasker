@@ -37,7 +37,7 @@ export default function AccountPage({ user, onLogout, onUserChange, onNewToken }
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const update: ProfileUpdate = { full_name: fullName.trim(), avatar, color }
-    if (username.trim()) update.username = username.trim()
+    if (username.trim() && username.trim() !== (user.username ?? '')) update.username = username.trim()
     const newEmail = email.trim()
     const emailChanged = canChangeEmail && newEmail !== (user.email ?? '')
     if (emailChanged) update.email = newEmail

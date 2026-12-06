@@ -28,7 +28,7 @@ export default function MemberForm({ member, onSubmit, onCancel }: MemberFormPro
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const update: ProfileUpdate = { full_name: fullName.trim(), avatar, color }
-    if (username.trim()) update.username = username.trim()
+    if (username.trim() && username.trim() !== (member.username ?? '')) update.username = username.trim()
     const newEmail = email.trim() || null
     if (newEmail !== (member.email ?? null)) update.email = newEmail
     return onSubmit(update)

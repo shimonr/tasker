@@ -137,8 +137,11 @@ def test_parent_adds_a_child_to_their_own_family(client, family, sent_emails):
         headers=family["parent_h"],
     )
     assert duplicate.status_code == 400
+    # A kid's address starts unconfirmed: it gets the confirmation link, and the welcome follows once it is confirmed.
+    assert dana["email_verified"] is False
+    assert [(name, args[:2]) for name, args in sent_emails if name != "send_task_assigned"] == [("send_verification", ("dana@example.com", "Dana"))]
+    activate(client, sent_emails, "dana@example.com", "long-enough")
     assert sent_emails[-1] == ("send_welcome", ("dana@example.com", "Dana", "child"))
-    login(client, "dana@example.com", "long-enough")
 
 
 def test_families_are_isolated_from_each_other(client, db, family):
@@ -242,6 +245,7 @@ def test_users_created_before_families_get_one_on_startup(db):
     crud.assign_orphan_families(db)
     db.refresh(orphan)
     assert orphan.family.name == "Old Parent's family" and orphan.family.invite_code
+    assert orphan.family.owner_id == orphan.id  # the parent runs the family they were given
     assert crud.get_user_by_username(db, "boss").family_id is None
     crud.assign_orphan_families(db)  # nothing left to fix
     assert crud.get_user_by_username(db, "boss").family_id is None

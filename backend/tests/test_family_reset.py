@@ -1,13 +1,13 @@
 import pytest
 
 from app import models
-from conftest import login, make_user
+from conftest import PASSWORD, login, make_user
 
 PNG = "data:image/png;base64,iVBORw0KGgo="
 
 
-def reset(client, headers, confirm="Smiths"):
-    return client.post("/api/parent/family/reset", json={"confirm": confirm}, headers=headers)
+def reset(client, headers, confirm="Smiths", password=PASSWORD):
+    return client.post("/api/parent/family/reset", json={"confirm": confirm, "password": password}, headers=headers)
 
 
 def fill_family(client, family):
@@ -140,6 +140,7 @@ def test_a_wrong_name_is_rejected_and_nothing_is_deleted(client, family):
         assert response.status_code == 400, confirm
         assert response.json()["detail"] == "Type the family name exactly to reset it."
     assert client.post("/api/parent/family/reset", json={}, headers=family["parent_h"]).status_code == 422
+    assert client.post("/api/parent/family/reset", json={"confirm": "Smiths"}, headers=family["parent_h"]).status_code == 422  # the password is required
     assert family_lists(client, family) == before
 
 
@@ -152,9 +153,32 @@ def test_children_cannot_reset_the_family(client, family):
     assert family_lists(client, family) == before
 
 
-def test_a_second_parent_of_the_family_can_reset_it(client, db, family):
+def test_only_the_family_owner_can_reset_it_and_a_second_parent_cannot(client, db, family):
     fill_family(client, family)
+    before = family_lists(client, family)
     make_user(db, "dad", models.UserRole.parent, full_name="Dad", family_id=family["family_id"])
 
-    assert reset(client, login(client, "dad")).status_code == 200
+    refused = reset(client, login(client, "dad"))
+    assert refused.status_code == 403 and refused.json()["detail"] == "Only the family owner can do this."
+    assert family_lists(client, family) == before
+
+    assert reset(client, family["parent_h"]).status_code == 200
     assert family_lists(client, family)["tasks"] == []
+
+
+def test_the_reset_needs_the_callers_own_password_and_wrong_ones_are_limited(client, family):
+    fill_family(client, family)
+    before = family_lists(client, family)
+
+    for _ in range(5):
+        wrong = reset(client, family["parent_h"], password="not-my-password")
+        assert wrong.status_code == 403 and wrong.json()["detail"] == "Wrong password."
+    # The sixth try is refused without looking at the password, so it cannot be guessed by trying on.
+    blocked = reset(client, family["parent_h"])
+    assert blocked.status_code == 429 and int(blocked.headers["Retry-After"]) > 0
+    assert family_lists(client, family) == before
+
+
+def test_a_right_password_with_a_wrong_name_still_keeps_the_family(client, family):
+    assert reset(client, family["parent_h"], confirm="Jones").status_code == 400
+    assert reset(client, family["parent_h"], password="x").status_code == 403

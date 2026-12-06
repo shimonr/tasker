@@ -14,3 +14,6 @@ services:
       caddy_1.handle_path: ${BASE_PATH:?BASE_PATH is required with PUBLIC_HOST}/*
       caddy_1.handle_path.reverse_proxy: '{{upstreams 80}}'
       caddy_1.redir: ${BASE_PATH} ${BASE_PATH}/ 308
+      # No includeSubDomains: other apps on the domain and its subdomains must not be affected.
+      caddy_1.header: Strict-Transport-Security "max-age=31536000"
+      caddy_1.encode: zstd gzip

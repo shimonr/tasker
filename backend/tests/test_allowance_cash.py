@@ -4,7 +4,7 @@ import pytest
 
 from app import crud, models
 from app.timeutil import utcnow
-from conftest import make_user
+from conftest import PASSWORD, make_user
 
 
 def set_allowance(client, family, target=5, period="week", amount=12.5, child=0):
@@ -172,7 +172,7 @@ def test_a_family_reset_clears_the_line_and_the_goal_can_be_earned_again(client,
     complete_mission(client, family, 3)
     assert len(allowance_lines(client, family)) == 1
 
-    assert client.post("/api/parent/family/reset", json={"confirm": "Smiths"}, headers=family["parent_h"]).status_code == 200
+    assert client.post("/api/parent/family/reset", json={"confirm": "Smiths", "password": PASSWORD}, headers=family["parent_h"]).status_code == 200
 
     assert money(client, family)["transactions"] == []
     assert db.query(models.MoneyTransaction).count() == 0

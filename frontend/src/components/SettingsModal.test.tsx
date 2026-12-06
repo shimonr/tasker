@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { fetchNotificationSettings, resetFamily, saveNotificationSettings } from '../api'
 import type { NotificationSettings, User } from '../types'
+import { TOKEN_KEY } from '../lib/tokenKey'
 import { admin, mia, parent } from '../test/fixtures'
 import SettingsModal from './SettingsModal'
 
@@ -27,7 +28,7 @@ const renderModal = (user: User = parent) => {
 const dialog = () => screen.getByRole('dialog', { name: 'Settings' })
 const emailBox = (label: string) => within(dialog()).getByRole('checkbox', { name: label })
 const celebrations = () => within(dialog()).getByRole('switch', { name: /Celebrations/ })
-const riveras: User = { ...parent, family_name: 'The Riveras' }
+const riveras: User = { ...parent, family_name: 'The Riveras', is_family_owner: true }
 
 describe('SettingsModal', () => {
   beforeEach(() => {
@@ -136,12 +137,12 @@ describe('SettingsModal', () => {
     Object.defineProperty(window, 'location', { configurable: true, value: { ...location, reload } })
     localStorage.setItem('section-open:parent-shop', 'false')
     localStorage.setItem('section-open:kid-missions', 'false')
-    localStorage.setItem('tasker_token', 'keep-me')
+    localStorage.setItem(TOKEN_KEY, 'keep-me')
     renderModal(mia)
     await userEvent.click(screen.getByRole('button', { name: '📂 Open every section again' }))
     expect(localStorage.getItem('section-open:parent-shop')).toBeNull()
     expect(localStorage.getItem('section-open:kid-missions')).toBeNull()
-    expect(localStorage.getItem('tasker_token')).toBe('keep-me')
+    expect(localStorage.getItem(TOKEN_KEY)).toBe('keep-me')
     expect(reload).toHaveBeenCalledTimes(1)
     Object.defineProperty(window, 'location', { configurable: true, value: location })
   })
@@ -194,6 +195,7 @@ describe('SettingsModal', () => {
     const startButton = () => within(dialog()).getByRole('button', { name: '🧨 Start from scratch' })
     const confirmDialog = () => screen.getByRole('dialog', { name: 'Start from scratch?' })
     const nameBox = () => within(confirmDialog()).getByRole('textbox')
+    const passwordBox = () => within(confirmDialog()).getByLabelText('Your password')
     const deleteButton = () => within(confirmDialog()).getByRole('button', { name: /Delete everything|Deleting/ })
 
     beforeEach(() => {
@@ -215,6 +217,8 @@ describe('SettingsModal', () => {
     it.each([
       ['a kid', mia],
       ['an admin', admin],
+      ['a parent who is not the family owner', { ...parent, is_family_owner: false }],
+      ['a parent whose owner status is unknown', parent],
     ])('is hidden from %s', (_, user) => {
       renderModal(user)
       expect(within(dialog()).queryByRole('button', { name: '🧨 Start from scratch' })).not.toBeInTheDocument()
@@ -230,16 +234,27 @@ describe('SettingsModal', () => {
       await userEvent.type(nameBox(), 's ')
       expect(deleteButton()).toBeDisabled()
       await userEvent.type(nameBox(), '{backspace}')
+      expect(deleteButton()).toBeDisabled()
+      await userEvent.type(passwordBox(), 'mom-secret')
       expect(deleteButton()).toBeEnabled()
       expect(resetFamily).not.toHaveBeenCalled()
+    })
+
+    it('keeps delete disabled without the password, even when the name matches', async () => {
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      await userEvent.type(nameBox(), 'The Riveras')
+      expect(passwordBox()).toHaveAttribute('type', 'password')
+      expect(deleteButton()).toBeDisabled()
     })
 
     it('deletes everything with the exact name, says so, then reloads the page', async () => {
       renderModal(riveras)
       await userEvent.click(startButton())
       await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.type(passwordBox(), 'mom-secret')
       await userEvent.click(deleteButton())
-      expect(resetFamily).toHaveBeenCalledWith('The Riveras')
+      expect(resetFamily).toHaveBeenCalledWith('The Riveras', 'mom-secret')
       expect(await screen.findByRole('status')).toHaveTextContent('Everything is cleared. Let’s start fresh! 🧨')
       await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
     })
@@ -249,6 +264,7 @@ describe('SettingsModal', () => {
       renderModal(riveras)
       await userEvent.click(startButton())
       await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.type(passwordBox(), 'mom-secret')
       await userEvent.click(deleteButton())
       expect(screen.getByRole('button', { name: '🧨 Deleting…' })).toBeDisabled()
     })
@@ -258,10 +274,27 @@ describe('SettingsModal', () => {
       renderModal(riveras)
       await userEvent.click(startButton())
       await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.type(passwordBox(), 'mom-secret')
       await userEvent.click(deleteButton())
       expect(await screen.findByRole('alert')).toHaveTextContent("Can't reach the server.")
       expect(reload).not.toHaveBeenCalled()
       expect(confirmDialog()).toBeInTheDocument()
+      expect(deleteButton()).toBeEnabled()
+    })
+
+    it.each([
+      ['a wrong password', Object.assign(new Error('Wrong password.'), { status: 403 }), "That password isn't right. Please try again."],
+      ['too many wrong tries', Object.assign(new Error('Too many attempts.'), { status: 429 }), 'Too many tries. Please wait a few minutes and try again.'],
+      ['a refusal for another reason', Object.assign(new Error('Only the family owner can do this.'), { status: 403 }), 'Only the family owner can do this.'],
+    ])('explains %s in friendly words and keeps the dialog open', async (_, failure, message) => {
+      vi.mocked(resetFamily).mockRejectedValueOnce(failure)
+      renderModal(riveras)
+      await userEvent.click(startButton())
+      await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.type(passwordBox(), 'oops')
+      await userEvent.click(deleteButton())
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+      expect(reload).not.toHaveBeenCalled()
       expect(deleteButton()).toBeEnabled()
     })
 
@@ -277,6 +310,7 @@ describe('SettingsModal', () => {
       renderModal(riveras)
       await userEvent.click(startButton())
       await userEvent.type(nameBox(), 'The Riveras')
+      await userEvent.type(passwordBox(), 'mom-secret')
       await userEvent.click(within(confirmDialog()).getByRole('button', { name: 'Keep everything' }))
       expect(screen.queryByRole('dialog', { name: 'Start from scratch?' })).not.toBeInTheDocument()
       expect(resetFamily).not.toHaveBeenCalled()
@@ -284,10 +318,11 @@ describe('SettingsModal', () => {
     })
 
     it('cannot be confirmed for a family without a name', async () => {
-      renderModal({ ...parent, family_name: null })
+      renderModal({ ...riveras, family_name: null })
       await userEvent.click(startButton())
       expect(deleteButton()).toBeDisabled()
       await userEvent.type(nameBox(), 'x')
+      await userEvent.type(passwordBox(), 'mom-secret')
       expect(deleteButton()).toBeDisabled()
     })
   })

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { TOKEN_KEY } from './tokenKey'
 
 const KEY = 'refresh-seconds'
 const DEFAULT_SECONDS = 120
 /** 0 turns the checks off. */
 export const REFRESH_CHOICES: number[] = [30, 60, 120, 300, 0]
 const CHANGED_EVENT = 'tasker:refresh-seconds'
-/** The token key from App.tsx. Repeated here: App imports the pages, which import this file. */
-const TOKEN_KEY = 'tasker_token'
 
 /** How often the app checks for changes, in seconds. 0 means never. Defaults to 2 minutes. */
 export function refreshSeconds(): number {

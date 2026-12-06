@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { refreshSeconds, setRefreshSeconds, useAutoRefresh } from './autoRefresh'
+import { TOKEN_KEY } from './tokenKey'
 
 type Answer = { status: number; etag?: string | null } | 'offline'
 
@@ -51,7 +52,7 @@ describe('useAutoRefresh', () => {
     vi.useFakeTimers()
     localStorage.clear()
     localStorage.setItem('refresh-seconds', '30')
-    localStorage.setItem('tasker_token', 'secret-token')
+    localStorage.setItem(TOKEN_KEY, 'secret-token')
     answers = {}
     requests = []
     setDocumentHidden(false)
@@ -96,7 +97,7 @@ describe('useAutoRefresh', () => {
   })
 
   it('leaves out the token when nobody is signed in', async () => {
-    localStorage.removeItem('tasker_token')
+    localStorage.removeItem(TOKEN_KEY)
     renderHook(() => useAutoRefresh(['/child/tasks'], vi.fn()))
     await wait(30)
     expect(requests[0].init.headers).not.toHaveProperty('Authorization')

@@ -1,11 +1,12 @@
-from datetime import date, datetime
+import re
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from typing import Annotated, List, Literal, Optional
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator, model_validator
 
-from .timeutil import as_utc
+from .timeutil import as_utc, utcnow
 
 # Datetimes are normalized to aware UTC both on input and on output, so the frontend
 # always receives an explicit offset and SQLite round-trips do not shift times.
@@ -17,6 +18,21 @@ Color = Annotated[Optional[str], Field(None, pattern=r"^#[0-9a-fA-F]{6}$")]
 Currency = Literal["HUF", "USD", "ILS", "EUR"]
 # Money is exact (a Decimal, never a float) inside the app and goes out as a JSON number with at most 2 decimals.
 Money = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
+
+
+USERNAME_PATTERN = re.compile(r"[A-Za-z0-9._-]{3,40}")
+# Web Push services only: the server posts to a subscription's address, so it must never point anywhere else.
+PUSH_HOSTS = {"fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"}
+PUSH_HOST_SUFFIXES = (".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com")
+PUSH_ENDPOINT_PATTERN = re.compile(r"https://([A-Za-z0-9.-]+)(?::443)?(?:/[^\s\\@#]*)?")
+
+
+def push_endpoint_allowed(url: str) -> bool:
+    match = PUSH_ENDPOINT_PATTERN.fullmatch(url)
+    if match is None:
+        return False
+    host = match.group(1).lower()
+    return host in PUSH_HOSTS or host.endswith(PUSH_HOST_SUFFIXES)
 
 
 class UserRole(str, Enum):
@@ -54,6 +70,13 @@ class Token(BaseModel):
     token_type: str
 
 
+class LoginForm(BaseModel):
+    """The sign-in form. The name can be a username or an email address (254 characters is the longest email)."""
+
+    username: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
 class Message(BaseModel):
     message: str
 
@@ -72,6 +95,14 @@ class _UserFields(BaseModel):
     def blank_to_none(cls, value):
         # Empty strings would collide on the unique username column.
         return str(value or "").strip() or None
+
+    @field_validator("username", check_fields=False)
+    @classmethod
+    def plain_username(cls, value):
+        # No "@": a username must never look like somebody's email address.
+        if value is not None and not USERNAME_PATTERN.fullmatch(value):
+            raise ValueError("A username is 3 to 40 letters, digits, dots, dashes or underscores (no @ or spaces).")
+        return value
 
 
 class UserCreate(_UserFields):
@@ -176,12 +207,15 @@ class UserRead(ORMModel):
 class MeRead(UserRead):
     # The family's picture, so every screen can show it. Not repeated on the member lists.
     family_photo: Optional[str] = None
+    # True for the parent who runs the family (false for other parents, kids and admins).
+    is_family_owner: bool = False
 
 
 class FamilyView(BaseModel):
     id: int
     name: str
     invite_code: str
+    owner_id: int
     avatar_photo: Optional[str] = None
     members: List[UserRead]
 
@@ -189,6 +223,8 @@ class FamilyView(BaseModel):
 class FamilyReset(BaseModel):
     # Must be the family's exact name, so a stray click cannot wipe a family.
     confirm: str
+    # The caller's own password. Wrong passwords are counted like failed sign-ins.
+    password: str = Field(min_length=1, max_length=128)
 
 
 class FamilySummary(BaseModel):
@@ -234,6 +270,19 @@ class ChildRef(BaseModel):
 
 class _TaskFields(BaseModel):
     model_config = ConfigDict(use_enum_values=True, str_strip_whitespace=True)
+
+    @field_validator("title", check_fields=False)
+    @classmethod
+    def title_on_one_line(cls, value):
+        # Titles end up in email subjects, which cannot hold line breaks.
+        return value and " ".join(value.split())
+
+    @field_validator("start_date", check_fields=False)
+    @classmethod
+    def sane_start_date(cls, value):
+        if value is not None and not utcnow() - timedelta(days=366) <= value <= utcnow() + timedelta(days=731):
+            raise ValueError("The start date must be within the last year or the next two years.")
+        return value
 
 
 class TaskCreate(_TaskFields):
@@ -450,6 +499,13 @@ class PushKeys(BaseModel):
 class PushSubscriptionIn(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2048)
     keys: PushKeys
+
+    @field_validator("endpoint")
+    @classmethod
+    def must_be_a_push_service(cls, value: str) -> str:
+        if not push_endpoint_allowed(value):
+            raise ValueError("That is not a Web Push address.")
+        return value
 
 
 class PushEndpoint(BaseModel):

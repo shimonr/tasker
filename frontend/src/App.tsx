@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { getMe, login, setAuthToken, setUnauthorizedHandler } from './api'
+import { getMe, login, setAuthToken, setUnauthorizedHandler, unsubscribePush } from './api'
 import type { User, UserRole } from './types'
+import { stopPushOnThisBrowser } from './lib/push'
 import { homeFor } from './lib/tasks'
+import { TOKEN_KEY } from './lib/tokenKey'
 import AccountPage from './pages/AccountPage'
 import AdminPage from './pages/AdminPage'
 import ChildDashboard from './pages/ChildDashboard'
@@ -15,7 +17,6 @@ import SignupPage from './pages/SignupPage'
 import SummaryPage from './pages/SummaryPage'
 import VerifyEmailPage from './pages/VerifyEmailPage'
 
-export const TOKEN_KEY = 'tasker_token'
 
 function Decorations() {
   return (
@@ -32,14 +33,26 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
 
-  const handleLogout = useCallback(() => {
+  /** Forgets the token and the user. Does not touch push notifications. */
+  const endSession = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY)
     setAuthToken(null)
     setUser(null)
   }, [])
 
+  /** The person chose to sign out: stop this browser's notifications first, while the token still works. */
+  const handleLogout = useCallback(async () => {
+    await stopPushOnThisBrowser(unsubscribePush)
+    endSession()
+  }, [endSession])
+
   useEffect(() => {
-    setUnauthorizedHandler(handleLogout)
+    // An expired token cannot call the server, so only this browser's subscription can be dropped.
+    const handleUnauthorized = () => {
+      void stopPushOnThisBrowser()
+      endSession()
+    }
+    setUnauthorizedHandler(handleUnauthorized)
     const token = localStorage.getItem(TOKEN_KEY)
     if (!token) {
       setLoading(false)
@@ -48,9 +61,9 @@ export default function App() {
     setAuthToken(token)
     getMe()
       .then(setUser)
-      .catch(handleLogout)
+      .catch(endSession)
       .finally(() => setLoading(false))
-  }, [handleLogout])
+  }, [endSession])
 
   /** Keep a fresh token for this browser, so the next visit and every API call use it. */
   const storeToken = (accessToken: string) => {

@@ -1,5 +1,5 @@
 import { ChangeEvent, useEffect, useState } from 'react'
-import { createParent, deleteFamilyPhoto, deleteMember, getMe, putFamilyPhoto, updateMember } from '../api'
+import { createParent, deleteFamilyPhoto, deleteMember, getMe, putFamilyPhoto, regenerateInviteCode, updateMember } from '../api'
 import type { FamilyView, LeaderboardEntry, NewParent, ProfileUpdate, User } from '../types'
 import { isPicture, resizePhoto } from '../lib/photo'
 import { avatarFor, userName } from '../lib/tasks'
@@ -37,16 +37,21 @@ const emailStatus = (member: User) => {
     : { text: '⏳ Not verified', className: 'bg-sunny-100 text-sunny-500' }
 }
 
-/** Everyone in the family, the shared invite link, and the parent's tools: add a kid or a parent, edit or remove a member. */
+/** Everyone in the family, the shared invite link, and the parent's tools: add a kid or a parent, edit or remove a member.
+ * Only the family owner can change the invite link or edit and remove the other parents. */
 export default function FamilyPanel({ family, champions = [], currentUserId, run, onNotify, onAddKid, onUserChange, defaultOpen }: FamilyPanelProps) {
-  const link = inviteLink(family.invite_code)
+  const isOwner = family.owner_id === currentUserId
+  const [inviteCode, setInviteCode] = useState(family.invite_code)
+  const link = inviteLink(inviteCode)
   const [adding, setAdding] = useState(false)
+  const [changingLink, setChangingLink] = useState(false)
   const [editing, setEditing] = useState<User | null>(null)
   const [removing, setRemoving] = useState<User | null>(null)
   const [photo, setPhoto] = useState<string | null>(family.avatar_photo ?? null)
   const [photoBusy, setPhotoBusy] = useState(false)
 
   useEffect(() => setPhoto(family.avatar_photo ?? null), [family.avatar_photo])
+  useEffect(() => setInviteCode(family.invite_code), [family.invite_code])
 
   /** Saves a new family photo (or removes it), then refreshes the signed-in user, whose top bar shows the photo. */
   const changePhoto = async (change: () => Promise<FamilyView>, success: string) => {
@@ -88,6 +93,12 @@ export default function FamilyPanel({ family, champions = [], currentUserId, run
       onNotify("Couldn't copy it. Select the link and copy it yourself.", 'error')
     }
   }
+
+  const changeLink = () =>
+    run(async () => {
+      setInviteCode((await regenerateInviteCode()).invite_code)
+      setChangingLink(false)
+    }, 'New invite link ready! 🔗')
 
   const addParent = async (parent: NewParent) => {
     if (await run(() => createParent(parent), `Verification email sent to ${parent.email}`)) setAdding(false)
@@ -171,6 +182,11 @@ export default function FamilyPanel({ family, champions = [], currentUserId, run
         <button type="button" className="btn-primary btn-sm" onClick={copy}>
           📋 Copy link
         </button>
+        {isOwner && (
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setChangingLink(true)}>
+            🔗 Change invite link
+          </button>
+        )}
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -187,6 +203,8 @@ export default function FamilyPanel({ family, champions = [], currentUserId, run
       <ul aria-label="Family members" className="mt-2 space-y-2">
         {family.members.map((member) => {
           const status = emailStatus(member)
+          // Only the owner manages the other parents; everyone can still manage the kids and edit themselves.
+          const manageable = isOwner || member.role !== 'parent' || member.id === currentUserId
           return (
             <li key={member.id} className="flex flex-col gap-2 rounded-2xl bg-grape-50 px-3 py-3">
               <div className="flex min-w-0 items-center gap-3">
@@ -201,10 +219,12 @@ export default function FamilyPanel({ family, champions = [], currentUserId, run
                 <span className={`chip ${status.className}`}>{status.text}</span>
               </div>
               <div className="flex w-full gap-2">
-                <button type="button" className="btn-ghost btn-sm flex-1" onClick={() => setEditing(member)} aria-label={`Edit ${userName(member)}`}>
-                  ✏️ Edit
-                </button>
-                {member.id !== currentUserId && (
+                {manageable && (
+                  <button type="button" className="btn-ghost btn-sm flex-1" onClick={() => setEditing(member)} aria-label={`Edit ${userName(member)}`}>
+                    ✏️ Edit
+                  </button>
+                )}
+                {manageable && member.id !== currentUserId && (
                   <button
                     type="button"
                     className="btn-ghost btn-sm flex-1 text-rose-500"
@@ -223,6 +243,20 @@ export default function FamilyPanel({ family, champions = [], currentUserId, run
       {adding && (
         <Modal title="Add a parent" subtitle="Another grown-up" onClose={() => setAdding(false)}>
           <AddParentForm onSubmit={addParent} onCancel={() => setAdding(false)} />
+        </Modal>
+      )}
+
+      {changingLink && (
+        <Modal title="Change the invite link?" subtitle="Careful!" onClose={() => setChangingLink(false)}>
+          <p className="text-grape-700">The old link stops working. Anyone you invited with it must get the new one.</p>
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
+            <button type="button" className="btn-ghost" onClick={() => setChangingLink(false)}>
+              Keep the old link
+            </button>
+            <button type="button" className="btn-danger" onClick={changeLink}>
+              🔗 Change link
+            </button>
+          </div>
         </Modal>
       )}
 

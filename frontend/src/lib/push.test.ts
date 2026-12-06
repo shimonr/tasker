@@ -1,4 +1,4 @@
-import { currentSubscription, isIosWithoutHomeScreen, pushSupported, registerServiceWorker, urlBase64ToUint8Array } from './push'
+import { currentSubscription, isIosWithoutHomeScreen, pushSupported, registerServiceWorker, stopPushOnThisBrowser, urlBase64ToUint8Array } from './push'
 
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 
@@ -94,5 +94,69 @@ describe('registerServiceWorker', () => {
     setServiceWorker({ register: vi.fn().mockRejectedValue(new Error('no https')) })
     registerServiceWorker()
     await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+})
+
+describe('stopPushOnThisBrowser', () => {
+  const subscription = () => ({ endpoint: 'https://push.example/1', unsubscribe: vi.fn().mockResolvedValue(true) })
+  const supportPush = (current: unknown) => {
+    vi.stubGlobal('Notification', {})
+    vi.stubGlobal('PushManager', function PushManager() {})
+    setServiceWorker({ getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue(current) } }) })
+  }
+
+  it('does nothing where push is unsupported or this browser has no subscription', async () => {
+    const removeOnServer = vi.fn()
+    await stopPushOnThisBrowser(removeOnServer)
+    supportPush(null)
+    await stopPushOnThisBrowser(removeOnServer)
+    expect(removeOnServer).not.toHaveBeenCalled()
+  })
+
+  it('removes the subscription on the server, then in the browser', async () => {
+    const current = subscription()
+    const removeOnServer = vi.fn().mockResolvedValue({})
+    supportPush(current)
+    await stopPushOnThisBrowser(removeOnServer)
+    expect(removeOnServer).toHaveBeenCalledWith('https://push.example/1')
+    expect(current.unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('only cancels the browser subscription when there is no server call to make', async () => {
+    const current = subscription()
+    supportPush(current)
+    await stopPushOnThisBrowser()
+    expect(current.unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('still cancels the browser subscription when the server call fails', async () => {
+    const current = subscription()
+    supportPush(current)
+    await stopPushOnThisBrowser(vi.fn().mockRejectedValue(new Error('offline')))
+    expect(current.unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('never throws, even when the browser refuses', async () => {
+    const current = { endpoint: 'x', unsubscribe: vi.fn().mockRejectedValue(new Error('nope')) }
+    supportPush(current)
+    await expect(stopPushOnThisBrowser()).resolves.toBeUndefined()
+  })
+
+  it('does not wait longer than two seconds for a slow server', async () => {
+    vi.useFakeTimers()
+    try {
+      supportPush(subscription())
+      let done = false
+      const stopped = stopPushOnThisBrowser(() => new Promise(() => {})).then(() => {
+        done = true
+      })
+      await vi.advanceTimersByTimeAsync(1900)
+      expect(done).toBe(false)
+      await vi.advanceTimersByTimeAsync(200)
+      await stopped
+      expect(done).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

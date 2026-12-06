@@ -17,7 +17,14 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    networks: [internal]
+    # Shares the box with another app: keep Postgres modest (plenty for a family task app).
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [db]
 
   backend:
     build:
@@ -44,7 +51,20 @@ services:
       EMAIL_OVERRIDE_RECIPIENT: ${EMAIL_OVERRIDE_RECIPIENT:-}
       # Shared secret for the reminder cron job (POST /api/internal/reminders).
       REMINDER_TOKEN: ${REMINDER_TOKEN:-}
-    networks: [internal]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # The app writes only to /data (SQLite) and /tmp.
+    read_only: true
+    tmpfs: ["/tmp"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [db, app]
 
   web:
     build:
@@ -63,13 +83,25 @@ services:
       caddy.reverse_proxy: '{{upstreams 80}}'
       caddy.encode: zstd gzip
       caddy.header: Strict-Transport-Security "max-age=31536000"
-    networks: [internal, proxy]
+    # nginx writes to /etc/nginx/conf.d, /var/cache/nginx and /run at startup, so no read_only here.
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [app, proxy]
 
 volumes:
   db-data:
 
 networks:
-  internal: {}
+  # Only the database and the backend; no route in or out.
+  db:
+    internal: true
+  # web <-> backend, and the backend's way out to the internet (e-mail, push).
+  app: {}
   proxy:
     external: true
     name: ${PROXY_NETWORK:-web}

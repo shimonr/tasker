@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createParent, deleteFamilyPhoto, deleteMember, getMe, putFamilyPhoto, updateMember } from '../api'
+import { createParent, deleteFamilyPhoto, deleteMember, getMe, putFamilyPhoto, regenerateInviteCode, updateMember } from '../api'
 import { resizePhoto } from '../lib/photo'
 import FamilyPanel, { inviteLink } from './FamilyPanel'
 import type { FamilyView, User } from '../types'
@@ -13,6 +13,7 @@ vi.mock('../api', () => ({
   getMe: vi.fn(),
   putFamilyPhoto: vi.fn(),
   deleteFamilyPhoto: vi.fn(),
+  regenerateInviteCode: vi.fn(),
 }))
 vi.mock('../lib/photo', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/photo')>()), resizePhoto: vi.fn() }))
 
@@ -30,9 +31,10 @@ const onAddKid = vi.fn()
 
 const unverifiedParent: User = { ...parent, id: 4, full_name: 'Dad Rivera', email: 'dad@example.com', email_verified: false }
 const noEmailKid: User = { ...leo, email: null }
-const family: FamilyView = { id: 1, name: 'The Riveras', invite_code: 'Ab 1/2', members: [parent, { ...mia, color: '#123456' }, noEmailKid, unverifiedParent] }
+const family: FamilyView = { id: 1, name: 'The Riveras', invite_code: 'Ab 1/2', owner_id: parent.id, members: [parent, { ...mia, color: '#123456' }, noEmailKid, unverifiedParent] }
 
-const renderPanel = (members = family.members) => render(<FamilyPanel family={{ ...family, members }} currentUserId={parent.id} run={run} onNotify={vi.fn()} onAddKid={onAddKid} />)
+const renderPanel = (members = family.members, currentUserId = parent.id) =>
+  render(<FamilyPanel family={{ ...family, members }} currentUserId={currentUserId} run={run} onNotify={vi.fn()} onAddKid={onAddKid} />)
 
 const memberRow = (name: string) =>
   within(screen.getByRole('list', { name: 'Family members' }))
@@ -199,6 +201,13 @@ describe('FamilyPanel', () => {
     expect(run).toHaveBeenCalledWith(expect.any(Function), 'Saved!')
   })
 
+  it('leaves a member’s username out of the save when it did not change', async () => {
+    renderPanel()
+    await userEvent.click(within(memberRow('Mia')!).getByRole('button', { name: 'Edit Mia' }))
+    await userEvent.click(screen.getByRole('button', { name: '💾 Save changes' }))
+    expect(vi.mocked(updateMember).mock.calls[0][1]).not.toHaveProperty('username')
+  })
+
   it('gives a kid without an email one, and says nothing special about it', async () => {
     renderPanel()
     await userEvent.click(within(memberRow('leo')!).getByRole('button', { name: 'Edit leo' }))
@@ -268,6 +277,76 @@ describe('FamilyPanel', () => {
     await userEvent.click(within(memberRow('Dad Rivera')!).getByRole('button', { name: 'Remove Dad Rivera' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '🗑️ Remove' }))
     expect(deleteMember).toHaveBeenCalledWith(unverifiedParent.id)
+  })
+})
+
+describe('FamilyPanel: who may manage whom', () => {
+  const buttons = (name: string) => within(memberRow(name)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))
+
+  it('lets a parent who is not the owner manage the kids and edit themselves, but not the other parents', () => {
+    renderPanel(family.members, unverifiedParent.id)
+    expect(buttons('Mom Rivera')).toEqual([])
+    expect(buttons('Mia')).toEqual(['Edit Mia', 'Remove Mia'])
+    expect(buttons('Dad Rivera')).toEqual(['Edit Dad Rivera'])
+    expect(screen.queryByRole('button', { name: '🔗 Change invite link' })).not.toBeInTheDocument()
+  })
+
+  it('lets the owner manage everyone, except removing themselves', () => {
+    renderPanel()
+    expect(buttons('Mom Rivera')).toEqual(['Edit Mom Rivera'])
+    expect(buttons('Dad Rivera')).toEqual(['Edit Dad Rivera', 'Remove Dad Rivera'])
+    expect(buttons('Mia')).toEqual(['Edit Mia', 'Remove Mia'])
+  })
+
+  it('treats a family without a known owner like a non-owner', () => {
+    render(<FamilyPanel family={{ ...family, owner_id: undefined }} currentUserId={parent.id} run={run} onNotify={vi.fn()} onAddKid={onAddKid} />)
+    expect(buttons('Dad Rivera')).toEqual([])
+    expect(screen.queryByRole('button', { name: '🔗 Change invite link' })).not.toBeInTheDocument()
+  })
+})
+
+describe('FamilyPanel: the invite link', () => {
+  const linkBox = () => screen.getByRole('textbox', { name: 'Invite link' })
+  const confirmDialog = () => screen.getByRole('dialog', { name: 'Change the invite link?' })
+
+  it('asks before changing it, then shows the new link', async () => {
+    vi.mocked(regenerateInviteCode).mockResolvedValue({ ...family, invite_code: 'NEWCODE' })
+    renderPanel()
+    await userEvent.click(screen.getByRole('button', { name: '🔗 Change invite link' }))
+    expect(confirmDialog()).toHaveTextContent('The old link stops working. Anyone you invited with it must get the new one.')
+    expect(regenerateInviteCode).not.toHaveBeenCalled()
+    await userEvent.click(within(confirmDialog()).getByRole('button', { name: '🔗 Change link' }))
+    await waitFor(() => expect(linkBox()).toHaveValue(inviteLink('NEWCODE')))
+    expect(run).toHaveBeenLastCalledWith(expect.any(Function), 'New invite link ready! 🔗')
+    expect(screen.queryByRole('dialog', { name: 'Change the invite link?' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the old link when cancelled', async () => {
+    renderPanel()
+    await userEvent.click(screen.getByRole('button', { name: '🔗 Change invite link' }))
+    await userEvent.click(within(confirmDialog()).getByRole('button', { name: 'Keep the old link' }))
+    expect(screen.queryByRole('dialog', { name: 'Change the invite link?' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '🔗 Change invite link' }))
+    await userEvent.click(within(confirmDialog()).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog', { name: 'Change the invite link?' })).not.toBeInTheDocument()
+    expect(regenerateInviteCode).not.toHaveBeenCalled()
+    expect(linkBox()).toHaveValue(inviteLink('Ab 1/2'))
+  })
+
+  it('keeps the old link and the dialog when the change fails', async () => {
+    vi.mocked(regenerateInviteCode).mockRejectedValue(new Error('nope'))
+    renderPanel()
+    await userEvent.click(screen.getByRole('button', { name: '🔗 Change invite link' }))
+    await userEvent.click(within(confirmDialog()).getByRole('button', { name: '🔗 Change link' }))
+    await waitFor(() => expect(regenerateInviteCode).toHaveBeenCalled())
+    expect(linkBox()).toHaveValue(inviteLink('Ab 1/2'))
+    expect(confirmDialog()).toBeInTheDocument()
+  })
+
+  it('shows the code the page passes in when it changes', () => {
+    const { rerender } = renderPanel()
+    rerender(<FamilyPanel family={{ ...family, invite_code: 'FRESH' }} currentUserId={parent.id} run={run} onNotify={vi.fn()} onAddKid={onAddKid} />)
+    expect(linkBox()).toHaveValue(inviteLink('FRESH'))
   })
 })
 

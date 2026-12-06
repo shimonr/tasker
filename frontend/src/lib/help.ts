@@ -118,10 +118,10 @@ const PARENT: HelpGuide = {
       heading: 'Family',
       paragraphs: ['The Family section shows everyone and the star champions.'],
       bullets: [
-        'The invite link lets another grown-up or a kid join.',
+        'The invite link lets another grown-up or a kid join. The parent who created the family can 🔗 Change invite link: the old link then stops working.',
         '➕ Add a kid or ➕ Add a parent from here.',
         'Add a family photo. It shows in the top bar for the whole family.',
-        'Tap Edit on a person to change their details. For a kid you can also 🔑 set a new password, for example when they forgot theirs.',
+        'Tap Edit on a person to change their details (only the parent who created the family can edit or remove other parents). For a kid you can also 🔑 set a new password, for example when they forgot theirs.',
         'Remove deletes a person for good, with their missions and stars. The app asks you first.',
       ],
     },
@@ -156,7 +156,7 @@ const PARENT: HelpGuide = {
         '🎉 Celebrations: confetti and badge pop-ups on or off.',
         '🔄 Check for updates: how often the page quietly checks for news, or never.',
         '🧩 Layout: choose which sections show, their order and whether each starts open. 📂 Open every section again undoes minimizing.',
-        '🧨 Start from scratch deletes every task, reward, request, coin, notification and announcement for the family. People stay. You must type the family name to confirm, and it cannot be undone.',
+        '🧨 Start from scratch deletes every task, reward, request, coin, notification and announcement for the family. People stay. Only the parent who created the family sees it. You must type the family name and your password to confirm, and it cannot be undone.',
       ],
     },
     {

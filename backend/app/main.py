@@ -1,16 +1,16 @@
 import hashlib
+import hmac
 import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
 import jwt
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, Header, HTTPException, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -21,30 +21,50 @@ logger = logging.getLogger("tasker")
 Parent = deps.require_role(models.UserRole.parent)
 Child = deps.require_role(models.UserRole.child)
 Admin = deps.require_role(models.UserRole.admin)
+MIN_ADMIN_PASSWORD = 12
+MAX_PUSH_DEVICES = 5
+MAX_WAITING_IDEAS = 10
+MAX_WAITING_MONEY_REQUESTS = 5
 
 
 def _fingerprint(password: str) -> str:
-    return hashlib.sha256(password.encode()).hexdigest()
+    """Remembers which ADMIN_PASSWORD was last applied without being a password hash anyone could crack: it needs the app's secret key."""
+    return hmac.new(auth.SECRET_KEY.encode(), password.encode(), hashlib.sha256).hexdigest()
 
 
 def create_default_admin(db: Session) -> None:
-    admin_email = os.getenv("ADMIN_EMAIL", "admin@example.com")
+    admin_email = os.getenv("ADMIN_EMAIL")
+    if not admin_email and os.getenv("APP_ENV", "").lower() in ("prod", "production"):
+        logger.warning("ADMIN_EMAIL is not set in production, so no admin account was created or promoted. Set it and restart.")
+        return
+    admin_email = admin_email or "admin@example.com"
     admin_password = os.getenv("ADMIN_PASSWORD")
     admin_username = os.getenv("ADMIN_USERNAME", "admin")
-    existing = (
-        crud.get_user_by_email(db, admin_email)
-        or crud.get_user_by_username(db, admin_username)
-        or crud.get_user_by_email(db, "admin@tasker.local")
-    )
+    if admin_password and len(admin_password) < MIN_ADMIN_PASSWORD:
+        logger.error("ADMIN_PASSWORD is shorter than %s characters and was ignored; set a longer one.", MIN_ADMIN_PASSWORD)
+        admin_password = None
+    holder = crud.get_user_by_email(db, admin_email)
+    if holder and holder.role != models.UserRole.admin:
+        # Nobody is promoted because of their name or address: the admin is the account the bootstrap made.
+        logger.warning("%s belongs to a user who is not an admin, so no admin was created or promoted.", admin_email)
+        return
+    # An admin whose address or name was changed in the settings is found again, but only an account that already is an admin.
+    legacy = (crud.get_user_by_username(db, admin_username), crud.get_user_by_email(db, "admin@tasker.local"))
+    existing = holder or next((user for user in legacy if user and user.role == models.UserRole.admin), None)
     if existing:
-        existing.role = models.UserRole.admin
         existing.email = admin_email
-        existing.username = admin_username
+        if crud.get_user_by_username(db, admin_username) in (None, existing):
+            existing.username = admin_username
         # ADMIN_PASSWORD is a break-glass reset. It is applied only when its value changes, so a
         # password changed inside the app survives later deploys.
-        if admin_password and crud.get_app_secret(db, "admin_password_fingerprint") != _fingerprint(admin_password):
-            crud.set_password(db, existing, admin_password)
-            crud.set_app_secret(db, "admin_password_fingerprint", _fingerprint(admin_password))
+        if admin_password:
+            fingerprint, stored = _fingerprint(admin_password), crud.get_app_secret(db, "admin_password_fingerprint")
+            # An older release stored a bare SHA-256 of the password here; it still means "this value was applied".
+            unchanged = stored in (fingerprint, hashlib.sha256(admin_password.encode()).hexdigest())
+            if not unchanged and not auth.verify_password(admin_password, existing.hashed_password):
+                crud.set_password(db, existing, admin_password)
+            if stored != fingerprint:
+                crud.set_app_secret(db, "admin_password_fingerprint", fingerprint)
         db.commit()
         return
     if not admin_password and db.query(models.User).filter(models.User.role == models.UserRole.admin).first():
@@ -55,7 +75,7 @@ def create_default_admin(db: Session) -> None:
     crud.add_user(
         db,
         email=admin_email,
-        username=admin_username,
+        username=None if crud.get_user_by_username(db, admin_username) else admin_username,
         full_name="Administrator",
         password=admin_password,
         role=models.UserRole.admin,
@@ -97,6 +117,10 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        # Answers hold one person's data (or a token). Nothing may keep a copy; the app polls with If-None-Match itself.
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers.add_vary_header("Authorization")
     return response
 
 
@@ -109,7 +133,8 @@ async def etag_for_polling(request: Request, call_next):
     body = b"".join([chunk async for chunk in response.body_iterator])
     etag = f'"{hashlib.sha256(body).hexdigest()}"'
     headers = {key: value for key, value in response.headers.items() if key.lower() != "content-length"}
-    headers.update({"ETag": etag, "Cache-Control": "no-cache"})
+    headers.setdefault("cache-control", "no-cache")  # public answers such as /api/health; the others are already no-store
+    headers["ETag"] = etag
     if etag in [tag.strip() for tag in request.headers.get("if-none-match", "").split(",")]:
         return Response(status_code=304, headers=headers)
     return Response(content=body, status_code=200, headers=headers)
@@ -159,6 +184,29 @@ def token_for(user: models.User) -> dict:
     return {"access_token": auth.create_access_token(user.id, user.role.value, user.token_version), "token_type": "bearer"}
 
 
+def can_mail(user: models.User) -> bool:
+    """Notification mail goes only to an address that has been confirmed."""
+    return bool(user.email) and user.email_verified
+
+
+def verification_capped(email: str, family_id: Optional[int]) -> bool:
+    """Mail to an address nobody has confirmed yet is capped: 3 per address and 10 per family per hour.
+    The counters live in memory, so they are per process and start again after a restart."""
+    return auth.recipient_mail_limiter.is_blocked(email.lower()) or (family_id is not None and auth.family_mail_limiter.is_blocked(str(family_id)))
+
+
+def check_verification_caps(email: str, family_id: Optional[int]) -> None:
+    if verification_capped(email, family_id):
+        raise HTTPException(status_code=429, detail="Too many confirmation emails were sent. Please try again in an hour.")
+
+
+def send_verification(background: BackgroundTasks, user: models.User) -> None:
+    auth.recipient_mail_limiter.hit(user.email.lower())
+    if user.family_id is not None:
+        auth.family_mail_limiter.hit(str(user.family_id))
+    background.add_task(mailer.send_verification, user.email, user.full_name, auth.create_verify_token(user.id, user.token_version, user.email))
+
+
 def notify_assigned(background: BackgroundTasks, db: Session, child_ids, task: models.Task, parent: models.User, your_turn: bool = False) -> None:
     your_turn = your_turn or task.task_type == models.TaskType.rotating
     if your_turn:
@@ -167,7 +215,7 @@ def notify_assigned(background: BackgroundTasks, db: Session, child_ids, task: m
         crud.notify(db, child_ids, "mission_assigned", "New mission 🎯", f"{crud.display_name(parent)} gave you: {task.title}", sender_id=parent.id, task_id=task.id)
     for child_id in child_ids:
         child = crud.get_user(db, child_id)
-        if child.email:
+        if can_mail(child):
             background.add_task(mailer.send_task_assigned, child.email, child.full_name, task.title, crud.display_name(parent), your_turn)
         if your_turn:
             background.add_task(push.notify, child.id, "It's your turn! 🔄", task.title, "/child")
@@ -179,7 +227,7 @@ def notify_completed(background: BackgroundTasks, db: Session, task: models.Task
     parents = crud.family_parents(db, task.creator.family_id)
     crud.notify(db, [p.id for p in parents], "mission_done", "Mission done 🎉", f"{crud.display_name(child)} finished {task.title}", sender_id=child.id, task_id=task.id)
     for parent in parents:
-        if parent.email_mission_done:
+        if parent.email_mission_done and can_mail(parent):
             background.add_task(mailer.send_task_completed, parent.email, parent.full_name, task.title, crud.display_name(child))
     creator = task.creator
     background.add_task(push.notify, creator.id, "Mission done! 🎉", f"{crud.display_name(child)} finished {task.title}", "/parent")
@@ -198,7 +246,7 @@ def notify_approval_requested(background: BackgroundTasks, db: Session, task: mo
         occurrence_id=occurrence and occurrence.id,
     )
     for parent in parents:
-        if parent.email_approval_requests:
+        if parent.email_approval_requests and can_mail(parent):
             background.add_task(mailer.send_approval_request, parent.email, parent.full_name, crud.display_name(child), task.title)
     creator = task.creator
     background.add_task(push.notify, creator.id, "Approval needed 👀", f"{crud.display_name(child)} finished {task.title}", "/parent")
@@ -226,7 +274,7 @@ def notify_allowance(background: BackgroundTasks, db: Session, child: models.Use
     )
     crud.pay_allowance(db, child)
     for parent in parents:
-        if parent.email_allowance:
+        if parent.email_allowance and can_mail(parent):
             background.add_task(mailer.send_allowance_earned, parent.email, parent.full_name, name, child.allowance_target, child.allowance_period)
 
 
@@ -308,13 +356,19 @@ def health(db: Session = Depends(deps.get_db)):
 
 
 @app.post("/api/token", response_model=schemas.Token)
-def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(deps.get_db)):
-    key = form_data.username.strip().lower()
-    if auth.login_limiter.is_blocked(key):
-        raise HTTPException(status_code=429, detail="Too many attempts. Please wait 15 minutes and try again.")
-    user = crud.authenticate_user(db, form_data.username.strip(), form_data.password)
-    if not user:
+def login_for_access_token(request: Request, form_data: Annotated[schemas.LoginForm, Form()], db: Session = Depends(deps.get_db)):
+    ip = deps.client_ip(request)
+    wait = auth.login_ip_limiter.retry_after(ip)
+    identifier = form_data.username.strip()
+    user = crud.get_user_by_identifier(db, identifier)
+    # One key per account, however it is typed (email or username); unknown names are kept only as a short hash.
+    key = f"user:{user.id}" if user else "unknown:" + hashlib.sha256(identifier.lower().encode()).hexdigest()[:16]
+    wait = wait or auth.login_limiter.retry_after(key)
+    if wait:
+        raise HTTPException(status_code=429, detail=f"Too many attempts. Please wait {wait} seconds and try again.", headers={"Retry-After": str(wait)})
+    if not crud.check_password(db, user, form_data.password):
         auth.login_limiter.hit(key)
+        auth.login_ip_limiter.hit(ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect user or password")
     auth.login_limiter.reset(key)
     if not user.email_verified:
@@ -328,6 +382,7 @@ def signup(body: schemas.SignupRequest, background: BackgroundTasks, db: Session
         raise HTTPException(status_code=429, detail="Too many new families right now. Please try again later.")
     if crud.find_identity_conflict(db, body.email, body.username):
         raise HTTPException(status_code=400, detail="Email or username already registered")
+    check_verification_caps(body.email, None)
     auth.signup_limiter.hit("global")
     family = crud.create_family(db, body.family_name)
     user = crud.add_user(
@@ -341,17 +396,23 @@ def signup(body: schemas.SignupRequest, background: BackgroundTasks, db: Session
         family_id=family.id,
         email_verified=False,
     )
-    background.add_task(mailer.send_verification, user.email, user.full_name, auth.create_verify_token(user.id, user.token_version))
+    send_verification(background, user)
     return {"message": f"We sent a link to {user.email}. Open it to finish signing up."}
 
 
 @app.post("/api/auth/join", response_model=schemas.Message)
-def join_family(body: schemas.JoinRequest, background: BackgroundTasks, db: Session = Depends(deps.get_db)):
+def join_family(body: schemas.JoinRequest, request: Request, background: BackgroundTasks, db: Session = Depends(deps.get_db)):
+    ip = deps.client_ip(request)
+    if auth.join_limiter.is_blocked(ip):
+        raise HTTPException(status_code=429, detail="Too many attempts to join a family. Please try again later.", headers={"Retry-After": str(auth.join_limiter.retry_after(ip))})
+    auth.join_limiter.hit(ip)
     family = crud.get_family_by_code(db, body.invite_code)
     if family is None:
         raise HTTPException(status_code=400, detail="This invite code is not valid.")
     if crud.find_identity_conflict(db, body.email, body.username):
         raise HTTPException(status_code=400, detail="Email or username already registered")
+    if body.email:
+        check_verification_caps(body.email, family.id)
     user = crud.add_user(
         db,
         email=body.email,
@@ -365,7 +426,7 @@ def join_family(body: schemas.JoinRequest, background: BackgroundTasks, db: Sess
     )
     if body.email is None:
         return {"message": "Your account is ready. Sign in with your username."}
-    background.add_task(mailer.send_verification, user.email, user.full_name, auth.create_verify_token(user.id, user.token_version))
+    send_verification(background, user)
     return {"message": f"We sent a link to {user.email}. Open it to finish signing up."}
 
 
@@ -392,7 +453,7 @@ def reset_password_with_token(body: schemas.ResetPasswordRequest, db: Session = 
     if user is None or payload.get("ver") != user.token_version:
         raise invalid
     # Following the reset link proves the person owns the inbox.
-    user.email_verified = True
+    crud.mark_verified(user)
     crud.set_password(db, user, body.new_password)
     return {"message": "Password updated. You can sign in now."}
 
@@ -405,10 +466,10 @@ def verify_email(body: schemas.TokenRequest, background: BackgroundTasks, db: Se
         user = crud.get_user(db, int(payload["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError):
         raise invalid
-    if user is None or payload.get("ver") != user.token_version:
-        raise invalid
+    if user is None or payload.get("ver") != user.token_version or not user.email or payload.get("em") != auth.email_claim(user.email):
+        raise invalid  # the link was made for another address, e.g. the one the account had before
     if not user.email_verified:
-        user.email_verified = True
+        crud.mark_verified(user)
         db.commit()
         background.add_task(mailer.send_welcome, user.email, user.full_name, user.role.value)
     return {"message": "Your email is confirmed. You can sign in now."}
@@ -418,9 +479,9 @@ def verify_email(body: schemas.TokenRequest, background: BackgroundTasks, db: Se
 def resend_verification(body: schemas.EmailRequest, background: BackgroundTasks, db: Session = Depends(deps.get_db)):
     key = body.email.lower()
     user = crud.get_user_by_email(db, body.email)
-    if user and not user.email_verified and not auth.verification_limiter.is_blocked(key):
+    if user and not user.email_verified and not auth.verification_limiter.is_blocked(key) and not verification_capped(user.email, user.family_id):
         auth.verification_limiter.hit(key)
-        background.add_task(mailer.send_verification, user.email, user.full_name, auth.create_verify_token(user.id, user.token_version))
+        send_verification(background, user)
     # Same answer either way so the endpoint cannot be used to discover accounts.
     return {"message": "If that account needs confirming, a new link is on its way."}
 
@@ -429,6 +490,7 @@ def resend_verification(body: schemas.EmailRequest, background: BackgroundTasks,
 def read_current_user(current_user: models.User = Depends(deps.get_current_user)):
     me = schemas.MeRead.model_validate(current_user)
     me.family_photo = current_user.family.avatar_photo if current_user.family else None
+    me.is_family_owner = crud.is_family_owner(current_user)
     return me
 
 
@@ -441,8 +503,12 @@ def upload_photo(body: schemas.PhotoUpload, current_user: models.User = Depends(
 
 
 @app.post("/api/me/photo/convert")
-async def convert_photo(request: Request, _: models.User = Depends(deps.get_current_user)):
-    """Turn any picture (HEIC included) into a JPEG of at most 1024 px. The body is the raw picture."""
+async def convert_photo(request: Request, user: models.User = Depends(deps.get_current_user)):
+    """Turn a JPEG, PNG, WebP or HEIC picture into a JPEG of at most 1024 px. The body is the raw picture.
+    Answers 429 when this user converted 10 pictures in the last hour or the converter is busy."""
+    if auth.photo_limiter.is_blocked(str(user.id)):
+        raise HTTPException(status_code=429, detail="You have converted a lot of photos. Try again in a while.", headers={"Retry-After": str(auth.photo_limiter.retry_after(str(user.id)))})
+    auth.photo_limiter.hit(str(user.id))
     body = bytearray()
     async for chunk in request.stream():  # stop reading as soon as the limit is passed
         body += chunk
@@ -450,6 +516,8 @@ async def convert_photo(request: Request, _: models.User = Depends(deps.get_curr
             raise HTTPException(status_code=413, detail="That picture is too big. Choose one under 25 MB.")
     try:
         jpeg = await run_in_threadpool(photos.to_jpeg, bytes(body))
+    except photos.ConverterBusy:
+        raise HTTPException(status_code=429, detail="The photo converter is busy. Try again in a moment.", headers={"Retry-After": "5"})
     except ValueError:
         raise HTTPException(status_code=400, detail="Couldn't read that picture. Try a different one.")
     return Response(content=jpeg, media_type="image/jpeg")
@@ -473,20 +541,26 @@ def change_password(body: schemas.PasswordChange, current_user: models.User = De
 
 
 def change_profile(background: BackgroundTasks, db: Session, user: models.User, changes: schemas.ProfileUpdate) -> models.User:
-    """Save profile changes. A parent's new email must be confirmed again before they can sign in with it."""
+    """Save profile changes. A new email (a parent's or a kid's) must be confirmed before anything is mailed to it,
+    and a parent must confirm it before they can sign in with it again."""
     if crud.find_identity_conflict(db, changes.email, changes.username, exclude_id=user.id):
         raise HTTPException(status_code=400, detail="Email or username already registered")
-    email_changed = bool(changes.email) and changes.email != user.email
+    email_changed = bool(changes.email) and changes.email.lower() != (user.email or "").lower()
+    needs_confirming = email_changed and user.role != models.UserRole.admin
+    if needs_confirming:
+        check_verification_caps(changes.email, user.family_id)
     user = crud.update_profile(db, user, changes)
-    if email_changed and user.role == models.UserRole.parent:
-        user.email_verified = False
+    if needs_confirming:
+        crud.mark_unverified(user)
         db.commit()
-        background.add_task(mailer.send_verification, user.email, user.full_name, auth.create_verify_token(user.id, user.token_version))
+        send_verification(background, user)
     return user
 
 
 @app.put("/api/me/profile", response_model=schemas.UserRead)
 def update_profile(background: BackgroundTasks, profile: schemas.ProfileUpdate, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    if current_user.role == models.UserRole.child and profile.email and profile.email.lower() != (current_user.email or "").lower():
+        raise HTTPException(status_code=403, detail="Ask a parent to change your email.")
     return change_profile(background, db, current_user, profile)
 
 
@@ -498,6 +572,7 @@ def family_view(db: Session, family: models.Family) -> dict:
         "id": family.id,
         "name": family.name,
         "invite_code": family.invite_code,
+        "owner_id": family.owner_id,
         "avatar_photo": family.avatar_photo,
         "members": crud.family_members(db, family.id),
     }
@@ -524,8 +599,27 @@ def remove_family_photo(current_user: models.User = Depends(Parent), db: Session
     return family_view(db, family)
 
 
+def require_owner(user: models.User) -> None:
+    if not crud.is_family_owner(user):
+        raise HTTPException(status_code=403, detail="Only the family owner can do this.")
+
+
+@app.post("/api/parent/family/invite-code/regenerate", response_model=schemas.FamilyView)
+def regenerate_invite_code(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    """Owner only. The old code stops working at once."""
+    require_owner(current_user)
+    return family_view(db, crud.regenerate_invite_code(db, crud.get_family(db, current_user.family_id)))
+
+
 @app.post("/api/parent/family/reset", response_model=schemas.Message)
 def reset_family(body: schemas.FamilyReset, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    require_owner(current_user)
+    key = str(current_user.id)
+    if auth.reset_password_limiter.is_blocked(key):
+        raise HTTPException(status_code=429, detail="Too many wrong passwords. Please wait a few minutes and try again.", headers={"Retry-After": str(auth.reset_password_limiter.retry_after(key))})
+    if not crud.check_password(db, current_user, body.password):
+        auth.reset_password_limiter.hit(key)
+        raise HTTPException(status_code=403, detail="Wrong password.")
     family = crud.get_family(db, current_user.family_id)
     if body.confirm != family.name:
         raise HTTPException(status_code=400, detail="Type the family name exactly to reset it.")
@@ -578,6 +672,12 @@ def update_user(user_id: int, user_update: schemas.UserUpdate, current_user: mod
     return crud.update_user(db, user, user_update)
 
 
+def refuse_last_parent(db: Session, user: models.User) -> None:
+    """A family that still has members must keep a parent: its missions and money need someone to run them."""
+    if user.role == models.UserRole.parent and user.family_id and len(crud.family_parents(db, user.family_id)) == 1 and len(crud.family_members(db, user.family_id)) > 1:
+        raise HTTPException(status_code=400, detail="This is the last parent of a family that still has members. Add another parent first.")
+
+
 @app.delete("/api/admin/users/{user_id}", response_model=schemas.Message)
 def delete_user(user_id: int, current_user: models.User = Depends(Admin), db: Session = Depends(deps.get_db)):
     user = crud.get_user(db, user_id)
@@ -585,6 +685,7 @@ def delete_user(user_id: int, current_user: models.User = Depends(Admin), db: Se
         raise not_found("User not found")
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot delete yourself")
+    refuse_last_parent(db, user)
     crud.delete_user(db, user)
     return {"message": "User deleted"}
 
@@ -610,6 +711,8 @@ def list_children(current_user: models.User = Depends(Parent), db: Session = Dep
 def create_child(child_in: schemas.ChildCreate, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     if crud.find_identity_conflict(db, child_in.email, child_in.username):
         raise HTTPException(status_code=400, detail="Email or username already registered")
+    if child_in.email:
+        check_verification_caps(child_in.email, current_user.family_id)
     child = crud.add_user(
         db,
         email=child_in.email,
@@ -620,8 +723,12 @@ def create_child(child_in: schemas.ChildCreate, background: BackgroundTasks, cur
         family_id=current_user.family_id,
         avatar=child_in.avatar,
         color=child_in.color,
+        email_verified=child_in.email is None,
     )
-    background.add_task(mailer.send_welcome, child.email or current_user.email, child.full_name, "child")
+    if child.email:
+        send_verification(background, child)  # the welcome follows once they confirm it
+    elif can_mail(current_user):
+        background.add_task(mailer.send_welcome, current_user.email, child.full_name, "child")
     return child
 
 
@@ -730,11 +837,14 @@ def parent_week(start: date | None = None, current_user: models.User = Depends(P
 # ---------------------------------------------------------------- parent: rewards
 
 
-def owned_member(db: Session, member_id: int, parent: models.User) -> models.User:
-    """Another member of the parent's family. Admins and the parent themself are not managed here."""
+def owned_member(db: Session, member_id: int, parent: models.User, for_parents: bool = False) -> models.User:
+    """Another member of the parent's family. Admins and the parent themself are not managed here.
+    With `for_parents`, another parent is only handed to the family owner."""
     member = crud.get_user(db, member_id)
     if not member or member.family_id != parent.family_id or member.role == models.UserRole.admin or member.id == parent.id:
         raise not_found("Member not found")
+    if for_parents and member.role == models.UserRole.parent:
+        require_owner(parent)
     return member
 
 
@@ -742,6 +852,7 @@ def owned_member(db: Session, member_id: int, parent: models.User) -> models.Use
 def add_parent(body: schemas.ParentCreate, background: BackgroundTasks, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
     if crud.find_identity_conflict(db, body.email, body.username):
         raise HTTPException(status_code=400, detail="Email or username already registered")
+    check_verification_caps(body.email, current_user.family_id)
     parent = crud.add_user(
         db,
         email=body.email,
@@ -753,13 +864,13 @@ def add_parent(body: schemas.ParentCreate, background: BackgroundTasks, current_
         avatar=body.avatar,
         email_verified=False,
     )
-    background.add_task(mailer.send_verification, parent.email, parent.full_name, auth.create_verify_token(parent.id, parent.token_version))
+    send_verification(background, parent)
     return parent
 
 
 @app.put("/api/parent/members/{member_id}", response_model=schemas.UserRead)
 def update_member(member_id: int, background: BackgroundTasks, changes: schemas.ProfileUpdate, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
-    return change_profile(background, db, owned_member(db, member_id, current_user), changes)
+    return change_profile(background, db, owned_member(db, member_id, current_user, for_parents=True), changes)
 
 
 @app.put("/api/parent/members/{member_id}/password", response_model=schemas.Message)
@@ -774,7 +885,7 @@ def reset_member_password(member_id: int, body: schemas.MemberPasswordReset, cur
 
 @app.delete("/api/parent/members/{member_id}", response_model=schemas.Message)
 def remove_member(member_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
-    crud.delete_user(db, owned_member(db, member_id, current_user))
+    crud.delete_user(db, owned_member(db, member_id, current_user, for_parents=True))
     return {"message": "Family member removed."}
 
 
@@ -826,6 +937,9 @@ def update_task_status(task_id: int, status_update: schemas.TaskStatusUpdate, cu
             raise HTTPException(status_code=400, detail="Use the complete action to finish a task")
         if task.task_type == models.TaskType.rotating and not assignment.is_active:
             raise HTTPException(status_code=400, detail="This task is not active for you yet")
+        # The status is shared by everyone the task is given to: a kid may only start it.
+        if status_update.status != schemas.TaskStatus.in_progress or task.status != models.TaskStatus.pending:
+            raise HTTPException(status_code=403, detail="Only a parent can change the status of this task.")
     crud.update_task_status(db, task, models.TaskStatus(status_update.status))
     return {"message": "Task status updated"}
 
@@ -912,6 +1026,7 @@ def redeem_reward(reward_id: int, background: BackgroundTasks, current_user: mod
     reward = crud.get_reward(db, reward_id)
     if not reward or reward.family_id != current_user.family_id or not reward.active:
         raise not_found("Reward not found")
+    crud.lock_user(db, current_user.id)  # two requests at once must not both see the same balance
     if crud.get_child_stats(db, current_user.id)["balance"] < reward.cost:
         raise HTTPException(status_code=400, detail="Not enough stars yet")
     redemption = crud.redeem(db, current_user, reward)
@@ -919,7 +1034,7 @@ def redeem_reward(reward_id: int, background: BackgroundTasks, current_user: mod
     name = crud.display_name(current_user)
     crud.notify(db, [p.id for p in parents], "reward_request", "Reward wanted 🎁", f"{name} wants {redemption.reward_name}", sender_id=current_user.id, reward_id=redemption.reward_id, redemption_id=redemption.id)
     for parent in parents:
-        if parent.email_reward_requests:
+        if parent.email_reward_requests and can_mail(parent):
             background.add_task(mailer.send_reward_request, parent.email, parent.full_name, name, redemption.reward_name)
     return redemption
 
@@ -933,15 +1048,22 @@ def child_redemptions(current_user: models.User = Depends(Child), db: Session = 
 
 
 def remind_child(child: models.User, title: str) -> bool:
-    """Email the reminder. A child without an email has no inbox to reach, so the push alone counts as delivered."""
-    return child.email is None or mailer.send_reminder(child.email, child.full_name, title)
+    """Email the reminder. A child without a confirmed email has no inbox to reach, so the push alone counts as delivered.
+    A failure for one child is logged and never stops the run for the others."""
+    if not can_mail(child):
+        return True
+    try:
+        return mailer.send_reminder(child.email, child.full_name, title)
+    except Exception as exc:
+        logger.error("Reminder for child %s failed: %s", child.id, type(exc).__name__)
+        return False
 
 
 @app.post("/api/internal/reminders", response_model=schemas.Message)
 def send_reminders(x_reminder_token: str | None = Header(None), db: Session = Depends(deps.get_db)):
     """The hourly cron job: sends due reminders and removes sign-ups that never verified their email."""
     expected = os.getenv("REMINDER_TOKEN")
-    if not expected or not secrets.compare_digest(x_reminder_token or "", expected):
+    if not expected or not secrets.compare_digest((x_reminder_token or "").encode(), expected.encode()):
         raise not_found("Not found")
     now = utcnow()
     crud.prune_unverified_users(db, now)
@@ -982,6 +1104,10 @@ def subscribe_to_push(body: schemas.PushSubscriptionIn, user: models.User = Depe
         sub = models.PushSubscription(endpoint=body.endpoint)
         db.add(sub)
     sub.user_id, sub.p256dh, sub.auth = user.id, body.keys.p256dh, body.keys.auth
+    # A user keeps at most MAX_PUSH_DEVICES devices: the oldest ones make room for this one.
+    others = db.query(models.PushSubscription).filter(models.PushSubscription.user_id == user.id, models.PushSubscription.endpoint != body.endpoint).order_by(models.PushSubscription.created_at, models.PushSubscription.id).all()
+    for old in others[: max(0, len(others) - (MAX_PUSH_DEVICES - 1))]:
+        db.delete(old)
     db.commit()
     return {"message": "Notifications are on for this device."}
 
@@ -1003,6 +1129,8 @@ def task_bank(_: models.User = Depends(Parent)):
 
 @app.post("/api/child/suggestions", response_model=schemas.SuggestionRead)
 def suggest_task(body: schemas.SuggestionIn, background: BackgroundTasks, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    if db.query(models.TaskSuggestion).filter(models.TaskSuggestion.child_id == current_user.id).count() >= MAX_WAITING_IDEAS:
+        raise HTTPException(status_code=400, detail=f"You already have {MAX_WAITING_IDEAS} waiting ideas.")
     suggestion = models.TaskSuggestion(family_id=current_user.family_id, child_id=current_user.id, title=body.title, description=body.description)
     db.add(suggestion)
     db.commit()
@@ -1016,7 +1144,7 @@ def suggest_task(body: schemas.SuggestionIn, background: BackgroundTasks, curren
 
 @app.get("/api/parent/suggestions", response_model=list[schemas.SuggestionRead])
 def list_suggestions(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
-    return db.query(models.TaskSuggestion).filter(models.TaskSuggestion.family_id == current_user.family_id).order_by(models.TaskSuggestion.created_at.desc()).all()
+    return db.query(models.TaskSuggestion).filter(models.TaskSuggestion.family_id == current_user.family_id).order_by(models.TaskSuggestion.created_at.desc()).limit(crud.LIST_LIMIT).all()
 
 
 def owned_suggestion(db: Session, suggestion_id: int, parent: models.User) -> models.TaskSuggestion:
@@ -1054,6 +1182,8 @@ def reward_bank(_: models.User = Depends(Parent)):
 
 @app.post("/api/child/reward-suggestions", response_model=schemas.RewardSuggestionRead)
 def suggest_reward(body: schemas.RewardSuggestionIn, background: BackgroundTasks, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    if db.query(models.RewardSuggestion).filter(models.RewardSuggestion.child_id == current_user.id).count() >= MAX_WAITING_IDEAS:
+        raise HTTPException(status_code=400, detail=f"You already have {MAX_WAITING_IDEAS} waiting ideas.")
     suggestion = models.RewardSuggestion(family_id=current_user.family_id, child_id=current_user.id, name=body.name, emoji=body.emoji, cost=body.cost)
     db.add(suggestion)
     db.commit()
@@ -1067,7 +1197,7 @@ def suggest_reward(body: schemas.RewardSuggestionIn, background: BackgroundTasks
 
 @app.get("/api/parent/reward-suggestions", response_model=list[schemas.RewardSuggestionRead])
 def list_reward_suggestions(current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
-    return db.query(models.RewardSuggestion).filter(models.RewardSuggestion.family_id == current_user.family_id).order_by(models.RewardSuggestion.created_at.desc()).all()
+    return db.query(models.RewardSuggestion).filter(models.RewardSuggestion.family_id == current_user.family_id).order_by(models.RewardSuggestion.created_at.desc()).limit(crud.LIST_LIMIT).all()
 
 
 def owned_reward_suggestion(db: Session, suggestion_id: int, parent: models.User) -> models.RewardSuggestion:
@@ -1178,13 +1308,13 @@ def decide_transaction(db: Session, transaction: models.MoneyTransaction, parent
 
 
 @app.get("/api/child/money", response_model=schemas.MoneyView)
-def my_money(current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
-    return crud.money_view(db, current_user)
+def my_money(limit: int = Query(crud.LIST_LIMIT, ge=1, le=crud.MAX_LIST_LIMIT), current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
+    return crud.money_view(db, current_user, limit)
 
 
 @app.get("/api/parent/children/{child_id}/money", response_model=schemas.MoneyView)
-def kid_money(child_id: int, current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
-    return crud.money_view(db, owned_child(db, child_id, current_user))
+def kid_money(child_id: int, limit: int = Query(crud.LIST_LIMIT, ge=1, le=crud.MAX_LIST_LIMIT), current_user: models.User = Depends(Parent), db: Session = Depends(deps.get_db)):
+    return crud.money_view(db, owned_child(db, child_id, current_user), limit)
 
 
 @app.post("/api/parent/children/{child_id}/money/transactions", response_model=schemas.MoneyTransactionRead)
@@ -1201,6 +1331,8 @@ def add_money_transaction(child_id: int, body: schemas.MoneyTransactionCreate, c
 @app.post("/api/child/money/transactions", response_model=schemas.MoneyTransactionRead)
 def ask_for_money(body: schemas.MoneyRequestCreate, current_user: models.User = Depends(Child), db: Session = Depends(deps.get_db)):
     """A kid says the parents owe them (claim) or that they owe the parents (debt). It waits for a parent."""
+    if crud.pending_money_requests(db, current_user.id) >= MAX_WAITING_MONEY_REQUESTS:
+        raise HTTPException(status_code=400, detail=f"You already have {MAX_WAITING_MONEY_REQUESTS} waiting requests.")
     claim = body.direction == "claim"
     minor = crud.to_minor(body.amount)
     transaction = crud.add_transaction(db, current_user, minor if claim else -minor, body.reason, current_user, "pending")
@@ -1271,8 +1403,8 @@ def owned_notification(db: Session, notification_id: int, user: models.User) -> 
 
 
 @app.get("/api/me/notifications", response_model=list[schemas.NotificationRead])
-def list_notifications(archived: bool = False, current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
-    return crud.list_notifications(db, current_user.id, archived)
+def list_notifications(archived: bool = False, limit: int = Query(crud.LIST_LIMIT, ge=1, le=crud.MAX_LIST_LIMIT), current_user: models.User = Depends(deps.get_current_user), db: Session = Depends(deps.get_db)):
+    return crud.list_notifications(db, current_user.id, archived, limit)
 
 
 @app.post("/api/me/notifications/{notification_id}/dismiss", response_model=schemas.Message)
@@ -1296,6 +1428,9 @@ def reply_to_notification(notification_id: int, body: schemas.ReplyIn, current_u
     notification = owned_notification(db, notification_id, current_user)
     if not notification.can_reply:
         raise HTTPException(status_code=400, detail="There is nobody to reply to")
+    if auth.reply_limiter.is_blocked(str(current_user.id)):
+        raise HTTPException(status_code=429, detail="You are sending a lot of replies. Try again in a while.", headers={"Retry-After": str(auth.reply_limiter.retry_after(str(current_user.id)))})
+    auth.reply_limiter.hit(str(current_user.id))
     quote = f"{notification.title}: {notification.body}" if notification.title else notification.body
     crud.notify(db, [notification.sender_id], "reply", "Reply 💬", body.message, sender_id=current_user.id, quote=quote)
     return {"message": "Reply sent"}
@@ -1370,7 +1505,7 @@ def create_announcement(body: schemas.AnnouncementCreate, background: Background
     crud.notify(db, [r.id for r in recipients], "announcement", body.title, body.message, sender_id=current_user.id)
     sender = crud.display_name(current_user)
     for recipient in recipients:
-        if recipient.role == models.UserRole.parent and recipient.email_announcements:
+        if recipient.role == models.UserRole.parent and recipient.email_announcements and can_mail(recipient):
             background.add_task(mailer.send_announcement, recipient.email, recipient.full_name, sender, body.title, body.message)
     return announcement
 

@@ -14,8 +14,16 @@ services:
     environment:
       CADDY_INGRESS_NETWORKS: web
     volumes:
+      # Only for a bare host that has no other proxy: this lets Caddy read container labels, and
+      # access to the Docker socket is root-equivalent. The live server already has its own shared
+      # proxy, so it must NOT use this file (deploy.sh starts it only when ports 80/443 are free).
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - caddy-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks: [web]
 
 volumes:

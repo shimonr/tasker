@@ -1,4 +1,9 @@
 # Rendered by the nginx image at startup (envsubst). ${API_UPSTREAM} is the backend URL.
+# The image includes this file inside the http block, so the zones below sit outside the server block.
+limit_req_zone $binary_remote_addr zone=login:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=api:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=perip:10m;
+
 server {
     listen 80;
     server_name _;
@@ -6,6 +11,18 @@ server {
     index index.html;
     server_tokens off;
     client_max_body_size 1m;
+
+    # The shared proxy in front (Caddy) sets X-Forwarded-For; trust it only from private addresses,
+    # so $remote_addr (rate limits, X-Real-IP for the API) is the real client.
+    set_real_ip_from 10.0.0.0/8;
+    set_real_ip_from 172.16.0.0/12;
+    set_real_ip_from 192.168.0.0/16;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_conn perip 30;
 
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml application/manifest+json;
@@ -15,9 +32,41 @@ server {
         return 200 "ok\n";
     }
 
+    # Only the reminder cron uses this, and it calls the backend container directly (reminders.sh).
+    location ^~ /api/internal/ {
+        return 404;
+    }
+
+    # API documentation is not public.
+    location ~ ^/(api/)?(docs|redoc|openapi\.json)$ {
+        return 404;
+    }
+
+    # Sign-in and account e-mail flows: strict limit against password guessing.
+    location = /api/token {
+        limit_req zone=login burst=15 nodelay;
+        proxy_pass ${API_UPSTREAM};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_read_timeout 30s;
+    }
+
+    location /api/auth/ {
+        limit_req zone=login burst=15 nodelay;
+        proxy_pass ${API_UPSTREAM};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_read_timeout 30s;
+    }
+
     # Phone photos in HEIC format can be several MB; the API converts them to a small JPEG.
     location = /api/me/photo/convert {
         client_max_body_size 25m;
+        limit_req zone=api burst=5 nodelay;
         proxy_pass ${API_UPSTREAM};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -28,6 +77,7 @@ server {
 
     # The API sets its own security headers.
     location /api/ {
+        limit_req zone=api burst=60 nodelay;
         proxy_pass ${API_UPSTREAM};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

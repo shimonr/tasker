@@ -1,7 +1,9 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import App, { TOKEN_KEY } from './App'
-import { getMe, joinFamily, login, setAuthToken, setUnauthorizedHandler, signup, verifyEmail } from './api'
+import App from './App'
+import { getMe, joinFamily, login, setAuthToken, setUnauthorizedHandler, signup, unsubscribePush, verifyEmail } from './api'
+import { stopPushOnThisBrowser } from './lib/push'
+import { TOKEN_KEY } from './lib/tokenKey'
 import { admin, mia, parent } from './test/fixtures'
 
 vi.mock('./api', () => ({
@@ -15,7 +17,9 @@ vi.mock('./api', () => ({
   joinFamily: vi.fn(),
   verifyEmail: vi.fn(),
   resendVerification: vi.fn(),
+  unsubscribePush: vi.fn(),
 }))
+vi.mock('./lib/push', async (importOriginal) => ({ ...(await importOriginal<typeof import('./lib/push')>()), stopPushOnThisBrowser: vi.fn() }))
 vi.mock('./pages/ParentDashboard', () => ({ default: ({ onLogout }: { onLogout: () => void }) => <button onClick={onLogout}>parent page</button> }))
 vi.mock('./pages/ChildDashboard', () => ({ default: () => <p>child page</p> }))
 vi.mock('./pages/SummaryPage', () => ({ default: ({ user }: { user: { role: string } }) => <p>summary page for {user.role}</p> }))
@@ -60,6 +64,32 @@ describe('App', () => {
     expect(localStorage.getItem(TOKEN_KEY)).toBeNull()
     expect(setAuthToken).toHaveBeenLastCalledWith(null)
     expect(await screen.findByRole('heading', { name: 'Welcome back! 👋' })).toBeInTheDocument()
+  })
+
+  it("stops this browser's notifications on logout, before the token is removed", async () => {
+    localStorage.setItem(TOKEN_KEY, 'saved')
+    vi.mocked(getMe).mockResolvedValue(parent)
+    let tokenDuringStop: string | null = null
+    vi.mocked(stopPushOnThisBrowser).mockImplementationOnce(async () => {
+      tokenDuringStop = localStorage.getItem(TOKEN_KEY)
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByText('parent page'))
+    expect(await screen.findByRole('heading', { name: 'Welcome back! 👋' })).toBeInTheDocument()
+    expect(stopPushOnThisBrowser).toHaveBeenCalledWith(unsubscribePush)
+    expect(tokenDuringStop).toBe('saved')
+  })
+
+  it('signs out on a 401 without calling the server, but still drops the browser subscription', async () => {
+    localStorage.setItem(TOKEN_KEY, 'saved')
+    vi.mocked(getMe).mockResolvedValue(parent)
+    render(<App />)
+    await screen.findByText('parent page')
+    const [[onUnauthorized]] = vi.mocked(setUnauthorizedHandler).mock.calls.slice(-1)
+    act(() => onUnauthorized())
+    expect(await screen.findByRole('heading', { name: 'Welcome back! 👋' })).toBeInTheDocument()
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull()
+    expect(stopPushOnThisBrowser).toHaveBeenCalledWith()
   })
 
   it('opens my account from any role, and asks signed-out visitors to log in first', async () => {

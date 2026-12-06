@@ -107,7 +107,7 @@ def test_default_admin_skipped_when_another_admin_exists(db):
 
 
 def test_legacy_admin_is_migrated(db, client, monkeypatch):
-    db.add(models.User(email="admin@tasker.local", username="old", hashed_password=auth.get_password_hash(PASSWORD), role=models.UserRole.parent, token_version=0))
+    db.add(models.User(email="admin@tasker.local", username="old", hashed_password=auth.get_password_hash(PASSWORD), role=models.UserRole.admin, token_version=0))
     db.commit()
     main.create_default_admin(db)
     me = client.get("/api/me", headers=login(client, "admin@example.com")).json()
@@ -120,7 +120,7 @@ def test_legacy_admin_is_migrated(db, client, monkeypatch):
 def test_health_and_security_headers(client, monkeypatch):
     monkeypatch.setenv("APP_ENV", "qa")
     response = client.get("/api/health")
-    assert response.json() == {"status": "ok", "version": "0.12.0", "environment": "qa"}
+    assert response.json() == {"status": "ok", "version": "0.13.0", "environment": "qa"}
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
 

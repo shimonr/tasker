@@ -139,8 +139,10 @@ export const resetPassword = (email: string, password: string) =>
 export const fetchFamily = () => data<FamilyView>(api.get('/family'))
 export const putFamilyPhoto = (dataUrl: string) => data<FamilyView>(api.put('/parent/family/photo', { data_url: dataUrl }))
 export const deleteFamilyPhoto = () => data<FamilyView>(api.delete('/parent/family/photo'))
-/** Clears the family's tasks, rewards, requests, coins, notifications and announcements. `confirm` must be the family's exact name. */
-export const resetFamily = (confirm: string) => data<Message>(api.post('/parent/family/reset', { confirm }))
+/** Clears the family's tasks, rewards, requests, coins, notifications and announcements. `confirm` must be the family's exact name; only the family owner may do it, with their password. */
+export const resetFamily = (confirm: string, password: string) => data<Message>(api.post('/parent/family/reset', { confirm, password }))
+/** The family owner replaces the invite code: the old link stops working. */
+export const regenerateInviteCode = () => data<FamilyView>(api.post('/parent/family/invite-code/regenerate'))
 export const fetchChildren = () => data<User[]>(api.get('/parent/children'))
 export const createChild = (child: NewChild) => data<User>(api.post('/parent/children', child))
 export const createParent = (parent: NewParent) => data<User>(api.post('/parent/parents', parent))

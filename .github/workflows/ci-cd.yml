@@ -22,8 +22,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
@@ -47,8 +47,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
@@ -66,21 +66,40 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm test
       - run: npm run build
 
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: pip install pip-audit && pip-audit -r backend/requirements.txt
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: frontend
+
   deploy:
     name: Deploy to Oracle (${{ github.ref_name == 'master' && 'prod' || 'qa' }})
-    needs: [backend, backend-postgres, frontend]
+    needs: [backend, backend-postgres, frontend, audit]
     if: github.event_name != 'pull_request' && (github.ref_name == 'master' || github.ref_name == 'qa')
     runs-on: ubuntu-latest
+    # Two deploys to the same environment never run at the same time.
+    concurrency:
+      group: deploy-${{ github.ref_name == 'master' && 'prod' || 'qa' }}
+      cancel-in-progress: false
     environment:
       name: ${{ github.ref_name == 'master' && 'oracle-prod' || 'oracle-qa' }}
       url: ${{ vars.APP_URL }}
@@ -88,6 +107,7 @@ jobs:
       TARGET: ${{ github.ref_name == 'master' && 'prod' || 'qa' }}
       ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
       ORACLE_USER: ${{ secrets.ORACLE_USER }}
+      KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
     steps:
       - name: Check configuration
         id: config
@@ -95,20 +115,22 @@ jobs:
           if [ -z "$ORACLE_HOST" ] || [ -z "$ORACLE_USER" ]; then
             echo "::warning::Oracle deploy skipped: set ORACLE_HOST, ORACLE_USER and ORACLE_SSH_KEY secrets (see deploy/oracle/README.md)."
             echo "ready=false" >>"$GITHUB_OUTPUT"
+          elif [ -z "$KNOWN_HOSTS" ]; then
+            echo "::error::ORACLE_KNOWN_HOSTS is empty. Deploys need the pinned server host key (output of: ssh-keyscan <host>), see deploy/oracle/README.md."
+            exit 1
           else
             echo "ready=true" >>"$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.config.outputs.ready == 'true'
       - name: Set up SSH
         if: steps.config.outputs.ready == 'true'
         env:
           SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" >~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
-          if [ -n "$KNOWN_HOSTS" ]; then printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts; else ssh-keyscan -H "$ORACLE_HOST" >~/.ssh/known_hosts; fi
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
           printf 'Host oracle\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_deploy\n  ServerAliveInterval 30\n' "$ORACLE_HOST" "$ORACLE_USER" >~/.ssh/config
       - name: Upload code
         if: steps.config.outputs.ready == 'true'
@@ -121,4 +143,6 @@ jobs:
         run: ssh oracle "bash /opt/tasker/src/$TARGET/deploy/oracle/deploy.sh $TARGET"
       - name: Smoke test
         if: steps.config.outputs.ready == 'true' && vars.APP_URL != ''
-        run: curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "${{ vars.APP_URL }}/api/health"
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$APP_URL/api/health"

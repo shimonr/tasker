@@ -59,6 +59,8 @@ ADDED_COLUMNS = [
     ("notifications", "occurrence_id", "INTEGER"),
     ("notifications", "transaction_id", "INTEGER"),
     ("money_transactions", "source", "VARCHAR(40)"),
+    ("users", "unverified_since", "TIMESTAMP WITH TIME ZONE"),
+    ("families", "owner_id", "INTEGER"),
 ]
 
 
@@ -75,6 +77,12 @@ def upgrade_schema(bind: Engine) -> None:
             if (table, column) == ("tasks", "stars"):
                 # Tasks made before reward sizes kept the old priority-based star count.
                 conn.execute(text("UPDATE tasks SET stars = CASE priority WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 ELSE 1 END"))
+            if (table, column) == ("users", "unverified_since"):
+                # The seven days before an unconfirmed sign-up is removed start now, not at the account's creation.
+                conn.execute(text("UPDATE users SET unverified_since = CURRENT_TIMESTAMP WHERE email_verified = FALSE"))
+            if (table, column) == ("families", "owner_id"):
+                # The first parent of each family (the lowest id) becomes its owner.
+                conn.execute(text("UPDATE families SET owner_id = (SELECT MIN(id) FROM users WHERE users.family_id = families.id AND users.role = 'parent')"))
         # Kids may have no email. PostgreSQL needs the NOT NULL dropped; SQLite cannot alter columns,
         # and a fresh SQLite table is already nullable.
         if conn.dialect.name == "postgresql":  # pragma: no cover

@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -11,7 +11,7 @@ ARG VITE_BASE_PATH=
 ENV VITE_BASE_PATH=$VITE_BASE_PATH
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30-alpine
 # Rendered at startup with envsubst; API_UPSTREAM is where /api requests are forwarded.
 ENV API_UPSTREAM=http://backend:8000
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template

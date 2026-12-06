@@ -26,6 +26,11 @@ BREVO_SMTP_HOST = "smtp-relay.brevo.com"
 BREVO_SMTP_PORT = 587
 
 
+def _one_line(text: str) -> str:
+    """Header values must not contain line breaks (one bad mission title must not break a mail run)."""
+    return " ".join(text.split())
+
+
 def app_base_url() -> str:
     return os.getenv("APP_BASE_URL", "http://localhost:5173").rstrip("/")
 
@@ -48,13 +53,15 @@ def send_email(to_email: str, to_name: Optional[str], subject: str, heading: str
     api_key = os.getenv("BREVO_API_KEY")
     sender = os.getenv("EMAIL_SENDER_ADDRESS")
     if not api_key or not sender:
-        logger.warning("Email skipped (BREVO_API_KEY or EMAIL_SENDER_ADDRESS not set): %r to %s", subject, to_email)
+        logger.warning("Email skipped (BREVO_API_KEY or EMAIL_SENDER_ADDRESS not set): %s", tag)
         return False
     override = os.getenv("EMAIL_OVERRIDE_RECIPIENT")
     if override:
         subject = f"[for {to_email}] {subject}"
-    sender_name = os.getenv("EMAIL_SENDER_NAME", "Family Task Adventure")
-    recipient = override or to_email
+    subject = _one_line(subject)
+    sender_name = _one_line(os.getenv("EMAIL_SENDER_NAME", "Family Task Adventure"))
+    recipient = _one_line(override or to_email)
+    to_name = _one_line(to_name or to_email)
     html_content = _render_html(heading, paragraphs, cta_label, cta_url)
     text_content = "\n\n".join([heading, *paragraphs, f"{cta_label}: {cta_url}"])
     try:
@@ -73,7 +80,7 @@ def send_email(to_email: str, to_name: Optional[str], subject: str, heading: str
         else:
             payload = {
                 "sender": {"email": sender, "name": sender_name},
-                "to": [{"email": recipient, "name": to_name or to_email}],
+                "to": [{"email": recipient, "name": to_name}],
                 "subject": subject,
                 "htmlContent": html_content,
                 "textContent": text_content,
@@ -81,8 +88,8 @@ def send_email(to_email: str, to_name: Optional[str], subject: str, heading: str
             }
             response = httpx.post(BREVO_URL, json=payload, headers={"api-key": api_key, "accept": "application/json"}, timeout=10)
             response.raise_for_status()
-    except (httpx.HTTPError, OSError) as exc:  # smtplib errors are OSErrors
-        logger.error("Brevo email %r to %s failed: %s", subject, to_email, exc)
+    except Exception as exc:  # network, SMTP and header errors alike: log the kind only, never the content
+        logger.error("Brevo email (%s) failed: %s", tag, type(exc).__name__)
         return False
     return True
 

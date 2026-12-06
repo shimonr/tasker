@@ -8,6 +8,9 @@
 #   RCLONE_CONFIG_OCI_ENDPOINT=https://<namespace>.compat.objectstorage.<region>.oraclecloud.com
 #   RCLONE_CONFIG_OCI_ACCESS_KEY_ID=...
 #   RCLONE_CONFIG_OCI_SECRET_ACCESS_KEY=...
+# The dumps contain family data. For stronger protection, add an rclone "crypt" remote on top of the bucket
+# (e.g. RCLONE_CONFIG_SECRET_TYPE=crypt, RCLONE_CONFIG_SECRET_REMOTE=oci:$BUCKET, RCLONE_CONFIG_SECRET_PASSWORD=...)
+# and copy to "secret:" instead of "oci:". Keep the crypt password somewhere other than this server. Not set up yet.
 # Usage: offsite-backup.sh prod|qa
 set -euo pipefail
 
@@ -21,9 +24,11 @@ BUCKET=$(sed -n 's/^BACKUP_BUCKET=//p' "$ENV_FILE")
 LATEST=$(ls -t "$ROOT/backups/$ENV_NAME-"*.sql.gz 2>/dev/null | head -1)
 [ -n "$LATEST" ] || { echo "no $ENV_NAME dump in $ROOT/backups (run backup.sh first)" >&2; exit 1; }
 
+gzip -t "$LATEST" || { echo "refusing to copy $LATEST: it is not a valid gzip file" >&2; exit 1; }
+
 # Credentials come from the env file, so they never appear in the process list.
 rclone() {
-  docker run --rm --network host --env-file "$ENV_FILE" -v "$ROOT/backups:/backups:ro" rclone/rclone:latest "$@"
+  docker run --rm --network host --env-file "$ENV_FILE" -v "$ROOT/backups:/backups:ro" rclone/rclone:1.76.0 "$@"
 }
 rclone copy "/backups/$(basename "$LATEST")" "oci:$BUCKET/$ENV_NAME/"
 rclone delete "oci:$BUCKET/$ENV_NAME/" --min-age 14d

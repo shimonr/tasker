@@ -30,14 +30,17 @@ def test_only_parents_add_parents_and_kids_cannot_manage_members(client, family)
     assert client.delete(f"/api/parent/members/{family['kids'][1]}", headers=family["kid_h"][0]).status_code == 403
 
 
-def test_a_parent_edits_a_kid_without_re_verifying_anything(client, family, sent_emails):
+def test_a_parent_edits_a_kid_and_only_a_new_email_needs_confirming(client, family, sent_emails):
     ann = family["kids"][0]
-    response = client.put(f"/api/parent/members/{ann}", json={"full_name": "Annie", "avatar": "🦄", "email": "annie@example.com"}, headers=family["parent_h"])
+    renamed = client.put(f"/api/parent/members/{ann}", json={"full_name": "Annie", "avatar": "🦄"}, headers=family["parent_h"])
+    assert renamed.json()["full_name"] == "Annie" and renamed.json()["email_verified"] is True
+    assert "send_verification" not in names(sent_emails)
+
+    response = client.put(f"/api/parent/members/{ann}", json={"email": "annie@example.com"}, headers=family["parent_h"])
 
     assert response.status_code == 200, response.text
-    assert response.json()["full_name"] == "Annie" and response.json()["email"] == "annie@example.com"
-    assert response.json()["email_verified"] is True
-    assert "send_verification" not in names(sent_emails)
+    assert response.json()["email"] == "annie@example.com" and response.json()["email_verified"] is False
+    assert [(name, args[0]) for name, args in sent_emails] == [("send_verification", "annie@example.com")]
 
 
 def test_changing_a_parents_email_asks_them_to_confirm_it_again(client, family, db, sent_emails):

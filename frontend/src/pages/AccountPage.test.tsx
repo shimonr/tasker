@@ -52,6 +52,12 @@ describe('AccountPage', () => {
     expect(screen.queryByText(/Check your inbox/)).not.toBeInTheDocument()
   })
 
+  it('leaves the username out of the save when it did not change', async () => {
+    renderPage({ ...parent, username: 'old@name' })
+    await userEvent.click(within(details()).getByRole('button', { name: '💾 Save my details' }))
+    expect(vi.mocked(updateProfile).mock.calls[0][0]).not.toHaveProperty('username')
+  })
+
   it('asks a parent to check their inbox while the email is not verified', () => {
     renderPage({ ...parent, email_verified: false })
     expect(within(details()).getByLabelText('Email')).toHaveAccessibleDescription('Not verified yet. Check your inbox to verify it.')

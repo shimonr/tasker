@@ -35,5 +35,6 @@ echo "==> Health check"
 docker exec "tasker-$ENV_NAME-web-1" wget -qO- http://127.0.0.1/api/health
 echo
 
-docker image prune -f >/dev/null
+# The host is shared: remove only dangling images built by this project, never other apps' images.
+docker image prune -f --filter "label=com.docker.compose.project=tasker-$ENV_NAME" >/dev/null
 echo "==> tasker-$ENV_NAME is up"

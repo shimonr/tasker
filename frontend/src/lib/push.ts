@@ -22,3 +22,30 @@ export const registerServiceWorker = () => {
   if (!('serviceWorker' in navigator)) return
   navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {})
 }
+
+/** How long signing out waits for the server to forget this browser's push subscription. */
+const PUSH_LOGOUT_WAIT_MS = 2000
+
+/**
+ * Stops notifications on this browser when someone signs out: tells the server to forget the subscription (when
+ * `removeOnServer` is given) and cancels it in the browser. Best effort and quick: any failure or delay is ignored,
+ * so signing out is never blocked.
+ */
+export const stopPushOnThisBrowser = async (removeOnServer?: (endpoint: string) => Promise<unknown>) => {
+  const stop = async () => {
+    try {
+      const subscription = pushSupported() ? await currentSubscription() : null
+      if (!subscription) return
+      if (removeOnServer) await removeOnServer(subscription.endpoint).catch(() => {})
+      await subscription.unsubscribe()
+    } catch {
+      // Nothing more to do: the person is signing out anyway.
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, PUSH_LOGOUT_WAIT_MS)
+  })
+  await Promise.race([stop(), waited])
+  clearTimeout(timer)
+}

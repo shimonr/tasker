@@ -11,8 +11,10 @@ COPY backend/requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY backend/app ./app
-# /data is where a SQLite database lives when DATABASE_URL points there.
-RUN useradd --system --uid 10001 --home /app tasker && mkdir /data && chown -R tasker /app /data
+# /app stays owned by root and read-only for the app user; /data is the only writable place
+# (where a SQLite database lives when DATABASE_URL points there).
+RUN useradd --system --uid 10001 --home /app tasker && mkdir /data && chown tasker /data \
+    && chmod -R a+rX,go-w /app
 USER tasker
 
 EXPOSE 8000

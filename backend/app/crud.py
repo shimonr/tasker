@@ -12,6 +12,9 @@ from .timeutil import as_utc, utcnow
 
 PRIORITY_STARS = {"Low": 1, "Medium": 2, "High": 3}
 MAX_OCCURRENCES = 100
+# Lists a kid can grow (notifications, money lines, ideas, redemptions) return at most this many of the newest rows unless asked for fewer.
+LIST_LIMIT = 200
+MAX_LIST_LIMIT = 500
 # Each badge is (key, title, emoji, rule over the child's stats). Every badge is always returned.
 BADGES = [
     ("first_task", "First mission", "🎯", lambda s: s["completed_count"] >= 1),
@@ -62,12 +65,8 @@ def get_user_by_username(db: Session, username: str) -> Optional[models.User]:
 
 
 def get_user_by_identifier(db: Session, identifier: str) -> Optional[models.User]:
-    identifier_lower = identifier.lower()
-    return (
-        db.query(models.User)
-        .filter((func.lower(models.User.email) == identifier_lower) | (func.lower(models.User.username) == identifier_lower))
-        .first()
-    )
+    """Sign-in name: an exact email address wins over a username that happens to look the same."""
+    return get_user_by_email(db, identifier) or get_user_by_username(db, identifier)
 
 
 def get_user(db: Session, user_id: int) -> Optional[models.User]:
@@ -88,9 +87,11 @@ def get_children(db: Session, family_id: int) -> List[models.User]:
 
 
 def find_identity_conflict(db: Session, email: Optional[str], username: Optional[str], exclude_id: Optional[int] = None) -> bool:
-    for user in (email and get_user_by_email(db, email), username and get_user_by_username(db, username)):
-        if user and user.id != exclude_id:
-            return True
+    """True when the email or username is already taken, as an email or as a username (so neither can mimic the other)."""
+    for value in (email, username):
+        for user in (value and get_user_by_email(db, value), value and get_user_by_username(db, value)):
+            if user and user.id != exclude_id:
+                return True
     return False
 
 
@@ -118,9 +119,11 @@ def add_user(
         avatar=avatar,
         color=color,
         email_verified=email_verified,
+        unverified_since=None if email_verified else utcnow(),
     )
     db.add(user)
     db.commit()
+    ensure_owner(db, family_id)
     db.refresh(user)
     return user
 
@@ -129,6 +132,7 @@ def update_user(db: Session, user: models.User, user_update: schemas.UserUpdate)
     for field, value in user_update.model_dump(exclude_unset=True).items():
         setattr(user, field, value)
     db.commit()
+    ensure_owner(db, user.family_id)
     db.refresh(user)
     return user
 
@@ -153,17 +157,75 @@ def family_parents(db: Session, family_id: int) -> List[models.User]:
     return db.query(models.User).filter(models.User.family_id == family_id, models.User.role == models.UserRole.parent).all()
 
 
+def mark_unverified(user: models.User) -> None:
+    """The caller commits."""
+    user.email_verified, user.unverified_since = False, utcnow()
+
+
+def mark_verified(user: models.User) -> None:
+    """The caller commits."""
+    user.email_verified, user.unverified_since = True, None
+
+
+def has_history(db: Session, user: models.User) -> bool:
+    """True when the account made or earned anything: missions, star history or money lines."""
+    made = db.query(models.Task).filter(models.Task.created_by == user.id).count()
+    earned = db.query(models.CompletionEvent).filter(models.CompletionEvent.child_id == user.id).count()
+    money = db.query(models.MoneyTransaction).filter(
+        (models.MoneyTransaction.child_id == user.id) | (models.MoneyTransaction.created_by_id == user.id) | (models.MoneyTransaction.decided_by_id == user.id)
+    ).count()
+    return bool(made or earned or money)
+
+
 def prune_unverified_users(db: Session, now: datetime) -> None:
-    """Remove sign-ups that never confirmed their email within a week."""
+    """Remove parent sign-ups that stayed unconfirmed for a week and never did anything.
+    The week counts from when the account became unverified (a confirmed parent who changes their email starts over),
+    and an account with missions, stars or money is never removed."""
     cutoff = now - timedelta(days=7)
-    unverified = db.query(models.User).filter(models.User.email_verified.is_(False)).all()
+    unverified = db.query(models.User).filter(
+        models.User.email_verified.is_(False), models.User.role == models.UserRole.parent, models.User.unverified_since.isnot(None)
+    ).all()
     for user in unverified:
-        if as_utc(user.created_at) < cutoff:
+        if as_utc(user.unverified_since) < cutoff and not has_history(db, user):
             delete_user(db, user)
 
 
+def ensure_owner(db: Session, family_id: Optional[int]) -> None:
+    """A family's owner is one of its parents. When there is none (the owner left or was removed), the parent
+    who has been in the family the longest takes over."""
+    family = family_id and get_family(db, family_id)
+    if not family:
+        return
+    parents = db.query(models.User).filter(models.User.family_id == family.id, models.User.role == models.UserRole.parent).order_by(models.User.created_at, models.User.id).all()
+    if family.owner_id not in [p.id for p in parents]:
+        family.owner_id = parents[0].id if parents else None
+        db.commit()
+
+
+def is_family_owner(user: models.User) -> bool:
+    return user.role == models.UserRole.parent and user.family is not None and user.family.owner_id == user.id
+
+
+def regenerate_invite_code(db: Session, family: models.Family) -> models.Family:
+    family.invite_code = new_invite_code()
+    db.commit()
+    return family
+
+
 def delete_user(db: Session, user: models.User) -> None:
-    # Tasks they created, their assignments, star history and redemptions cascade through the ORM.
+    family_id = user.family_id
+    if user.role == models.UserRole.parent and family_id:
+        # The family's missions outlive the parent who made them: another parent takes them over.
+        successor = (
+            db.query(models.User)
+            .filter(models.User.family_id == family_id, models.User.role == models.UserRole.parent, models.User.id != user.id)
+            .order_by(models.User.created_at, models.User.id)
+            .first()
+        )
+        if successor:
+            db.query(models.Task).filter(models.Task.created_by == user.id).update({"created_by": successor.id})
+            db.expire(user, ["tasks_created"])
+    # Tasks they created (when no other parent could take them), their assignments, star history and redemptions cascade through the ORM.
     # A coin change a removed parent made stays on the kid's record, just without a name.
     db.query(models.CoinChange).filter(models.CoinChange.parent_id == user.id).update({"parent_id": None})
     db.query(models.TaskOccurrence).filter(models.TaskOccurrence.completed_by == user.id).update({"completed_by": None})
@@ -178,14 +240,18 @@ def delete_user(db: Session, user: models.User) -> None:
     turn_tasks = [a.task for a in user.assignments if a.task.task_type == models.TaskType.rotating]
     db.delete(user)
     db.commit()
+    ensure_owner(db, family_id)
     ensure_turns(db, turn_tasks)
 
 
-def authenticate_user(db: Session, identifier: str, password: str) -> Optional[models.User]:
-    user = get_user_by_identifier(db, identifier)
-    if user and auth.verify_password(password, user.hashed_password):
-        return user
-    return None
+def check_password(db: Session, user: Optional[models.User], password: str) -> bool:
+    """True when `password` is the user's. With no user the work is done against a dummy hash, so the answer takes
+    as long either way. A hash made with fewer rounds than today's is replaced after a successful check."""
+    matches, stronger = auth.verify_and_upgrade(password, user.hashed_password if user else auth.DUMMY_HASH)
+    if user and matches and stronger:
+        user.hashed_password = stronger
+        db.commit()
+    return bool(user) and matches
 
 
 def get_or_create_app_secret(db: Session, name: str) -> str:
@@ -247,7 +313,7 @@ def assign_orphan_families(db: Session) -> None:
     """Give parents and kids created before families existed a family of their own."""
     orphans = db.query(models.User).filter(models.User.family_id.is_(None), models.User.role != models.UserRole.admin).all()
     for user in orphans:
-        family = models.Family(name=f"{display_name(user)}'s family", invite_code=new_invite_code())
+        family = models.Family(name=f"{display_name(user)}'s family", invite_code=new_invite_code(), owner_id=user.id if user.role == models.UserRole.parent else None)
         db.add(family)
         db.flush()
         user.family_id = family.id
@@ -377,14 +443,22 @@ def _schedule(start: datetime, recurrence: str, step: int) -> datetime:
     return start.replace(year=year, month=month, day=min(start.day, calendar.monthrange(year, month)[1]))
 
 
+def _last_step(start: datetime, recurrence: str, until: datetime) -> int:
+    """The highest step whose date is not after `until` (-1 when even the first date is after it), counted without walking the steps."""
+    if until < start:
+        return -1
+    if recurrence in ("daily", "weekly"):
+        return (until - start) // timedelta(days=1 if recurrence == "daily" else 7)
+    months = (until.year - start.year) * 12 + until.month - start.month
+    step = months if recurrence == "monthly" else months // 12
+    # The date for that step can fall later in the month (or the year) than `until`: then it is one step too far.
+    return step if _schedule(start, recurrence, step) <= until else step - 1
+
+
 def recurrence_dates(start: datetime, recurrence: str, until: datetime) -> List[datetime]:
-    dates = []
-    current, step = start, 0
-    while current <= until:
-        dates.append(current)
-        step += 1
-        current = _schedule(start, recurrence, step)
-    return dates[-MAX_OCCURRENCES:]
+    """The newest MAX_OCCURRENCES scheduled dates up to `until`, oldest first."""
+    last = _last_step(start, recurrence, until)
+    return [_schedule(start, recurrence, step) for step in range(max(0, last - MAX_OCCURRENCES + 1), last + 1)]
 
 
 def sync_occurrences(task: models.Task) -> bool:
@@ -659,6 +733,12 @@ def child_spent(db: Session, child_id: int) -> int:
     return db.query(func.coalesce(func.sum(models.Redemption.cost), 0)).filter(models.Redemption.child_id == child_id).scalar()
 
 
+def lock_user(db: Session, user_id: int) -> models.User:
+    """Take the row lock on a user (PostgreSQL; a no-op on SQLite) until the transaction ends, so that two requests
+    from the same child cannot both check the balance before either one spends it."""
+    return db.query(models.User).filter(models.User.id == user_id).with_for_update().one()
+
+
 def redeem(db: Session, child: models.User, reward: models.Reward) -> models.Redemption:
     redemption = models.Redemption(
         reward_id=reward.id,
@@ -678,13 +758,13 @@ def get_redemption(db: Session, redemption_id: int) -> Optional[models.Redemptio
     return db.get(models.Redemption, redemption_id)
 
 
-def list_redemptions(db: Session, family_id: Optional[int] = None, child_id: Optional[int] = None) -> List[models.Redemption]:
+def list_redemptions(db: Session, family_id: Optional[int] = None, child_id: Optional[int] = None, limit: Optional[int] = LIST_LIMIT) -> List[models.Redemption]:
     query = db.query(models.Redemption).join(models.Redemption.child)
     if family_id is not None:
         query = query.filter(models.User.family_id == family_id)
     if child_id is not None:
         query = query.filter(models.Redemption.child_id == child_id)
-    return query.order_by(models.Redemption.created_at.desc(), models.Redemption.id.desc()).all()
+    return query.order_by(models.Redemption.created_at.desc(), models.Redemption.id.desc()).limit(limit).all()
 
 
 def fulfill_redemption(db: Session, redemption: models.Redemption) -> models.Redemption:
@@ -889,15 +969,24 @@ def transaction_view(transaction: models.MoneyTransaction) -> dict:
     }
 
 
-def money_view(db: Session, child: models.User) -> dict:
-    """The cash flow log, newest first with every status. The balance is the sum of the confirmed lines."""
+def pending_money_requests(db: Session, child_id: int) -> int:
+    return db.query(models.MoneyTransaction).filter(models.MoneyTransaction.child_id == child_id, models.MoneyTransaction.status == "pending").count()
+
+
+def money_view(db: Session, child: models.User, limit: int = LIST_LIMIT) -> dict:
+    """The cash flow log, newest first with every status (the newest `limit` lines). The balance is the sum of all the confirmed lines."""
     transactions = (
         db.query(models.MoneyTransaction)
         .filter(models.MoneyTransaction.child_id == child.id)
         .order_by(models.MoneyTransaction.created_at.desc(), models.MoneyTransaction.id.desc())
+        .limit(limit)
         .all()
     )
-    balance = sum(t.amount for t in transactions if t.status == "confirmed")
+    balance = (
+        db.query(func.coalesce(func.sum(models.MoneyTransaction.amount), 0))
+        .filter(models.MoneyTransaction.child_id == child.id, models.MoneyTransaction.status == "confirmed")
+        .scalar()
+    )
     return {"child_id": child.id, "currency": child.currency, "balance": from_minor(balance), "transactions": [transaction_view(t) for t in transactions]}
 
 
@@ -1125,7 +1214,7 @@ def family_summary(db: Session, family: models.Family) -> dict:
         summary["investments"] += [{**item, "child_name": name} for item in investment_summaries(kid, investments)]
     attention["reward_requests"] = [
         {"child_name": r.child_name, "reward_name": r.reward_name, "created_at": r.created_at}
-        for r in list_redemptions(db, family_id=family.id)
+        for r in list_redemptions(db, family_id=family.id, limit=None)
         if r.status == models.RedemptionStatus.requested
     ]
     attention["mission_ideas"] = db.query(models.TaskSuggestion).filter(models.TaskSuggestion.family_id == family.id).count()
@@ -1136,7 +1225,7 @@ def family_summary(db: Session, family: models.Family) -> dict:
 def child_summary(db: Session, child: models.User) -> dict:
     """The kid's one-page overview of their own stars, missions, allowance, money, investments and rewards."""
     stats, money = get_child_stats(db, child.id), money_view(db, child)
-    redemptions = list_redemptions(db, child_id=child.id)
+    redemptions = list_redemptions(db, child_id=child.id, limit=None)
     return {
         "generated_at": utcnow(),
         "name": display_name(child),
@@ -1235,12 +1324,13 @@ def with_actions(db: Session, notification: models.Notification) -> models.Notif
     return notification
 
 
-def list_notifications(db: Session, user_id: int, archived: bool) -> List[models.Notification]:
+def list_notifications(db: Session, user_id: int, archived: bool, limit: int = LIST_LIMIT) -> List[models.Notification]:
     wanted = "archived" if archived else "active"
     notifications = (
         db.query(models.Notification)
         .filter(models.Notification.recipient_id == user_id, models.Notification.status == wanted)
         .order_by(models.Notification.created_at.desc(), models.Notification.id.desc())
+        .limit(limit)
         .all()
     )
     return [with_actions(db, n) for n in notifications]

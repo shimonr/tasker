@@ -174,22 +174,30 @@ function LayoutCard({ onOpen }: { onOpen: () => void }) {
 
 const WIPE_WARNING = 'This deletes every task, reward, request, coin, notification and announcement for this family. Your family’s people stay: parents, kids, their emails, pictures and passwords.'
 
-/** Parents only: clears the family's activity but keeps its people. It only runs once the family name is typed out exactly. */
+/** Says why the reset was refused in words a family understands. */
+const resetFailure = (error: Error & { status?: number }) => {
+  if (error.status === 403 && error.message === 'Wrong password.') return "That password isn't right. Please try again."
+  if (error.status === 429) return 'Too many tries. Please wait a few minutes and try again.'
+  return error.message
+}
+
+/** The family owner only: clears the family's activity but keeps its people. It only runs once the family name is typed out exactly and the password is filled in. */
 function StartFromScratch({ familyName, notify, onClose }: { familyName: string; notify: Notify; onClose: () => void }) {
   const [typed, setTyped] = useState('')
+  const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const matches = familyName !== '' && typed === familyName
+  const matches = familyName !== '' && typed === familyName && password !== ''
 
   const wipe = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!matches) return
     setBusy(true)
     try {
-      await resetFamily(typed)
+      await resetFamily(typed, password)
       notify('Everything is cleared. Let’s start fresh! 🧨')
       window.location.reload()
     } catch (error) {
-      notify((error as Error).message, 'error')
+      notify(resetFailure(error as Error), 'error')
       setBusy(false)
     }
   }
@@ -199,6 +207,14 @@ function StartFromScratch({ familyName, notify, onClose }: { familyName: string;
       <form className="space-y-4" onSubmit={wipe} aria-label="Start from scratch">
         <p className="text-grape-700">{WIPE_WARNING}</p>
         <FormField id="wipe-confirm" label={`Type ${familyName} to confirm`} autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
+        <FormField
+          id="wipe-password"
+          label="Your password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
         <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
           <button type="button" className="btn-ghost" onClick={onClose}>
             Keep everything
@@ -237,7 +253,7 @@ export default function SettingsModal({ user, onClose }: SettingsModalProps) {
           <UpdateChecks notify={notify} />
           <LayoutCard onOpen={() => setLayoutOpen(true)} />
           <LayoutReset />
-          {user.role === 'parent' && (
+          {user.role === 'parent' && user.is_family_owner && (
             <section className="card border-rose-400 bg-rose-50" aria-labelledby="start-over-heading">
               <h3 id="start-over-heading" className="text-2xl text-rose-700">
                 🧨 Start from scratch

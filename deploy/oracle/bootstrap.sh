@@ -41,7 +41,9 @@ if [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 3000000 ] && ! swapon --
 fi
 
 echo "==> Directories and configuration in $ROOT"
-mkdir -p "$ROOT/src/prod" "$ROOT/src/qa" "$ROOT/backups"
+mkdir -p "$ROOT/src/prod" "$ROOT/src/qa"
+install -d -m 700 "$ROOT/backups"
+chmod 700 "$ROOT/backups"
 PUBLIC_IP=$(curl -fsS --max-time 5 https://ifconfig.me || hostname -I | awk '{print $1}')
 PROD_DOMAIN=${1:-tasker.$PUBLIC_IP.sslip.io}
 QA_DOMAIN=${2:-qa.tasker.$PUBLIC_IP.sslip.io}
@@ -51,6 +53,7 @@ write_env() { # name domain
   [ -f "$file" ] && return
   local admin_password
   admin_password=$(openssl rand -base64 18 | tr -d '/+=')
+  (umask 077 && : >"$file") # never world-readable, not even briefly
   cat >"$file" <<EOF
 # Family Task Manager - $1. Edit, then re-run the deploy workflow (or deploy.sh $1).
 TASKER_ENV=$1

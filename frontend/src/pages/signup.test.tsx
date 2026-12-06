@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { joinFamily, signup } from '../api'
-import { TOKEN_KEY } from '../App'
+import { TOKEN_KEY } from '../lib/tokenKey'
 import JoinPage from './JoinPage'
 import SignupPage from './SignupPage'
 

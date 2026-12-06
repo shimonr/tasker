@@ -40,6 +40,9 @@ class Family(Base):
     invite_code = Column(String, unique=True, index=True, nullable=True)
     # The family's picture as a data URL, shown to every member. Null: no family photo.
     avatar_photo = Column(Text, nullable=True)
+    # The parent who runs the family: only the owner edits or removes other parents, resets the family or renews the invite code.
+    # A plain id without a foreign key (users and families point at each other).
+    owner_id = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     members = relationship("User", back_populates="family")
@@ -59,6 +62,8 @@ class User(Base):
     token_version = Column(Integer, nullable=False, default=0)
     # Self-signed-up accounts must open the link we email before they can sign in.
     email_verified = Column(Boolean, nullable=False, default=True)
+    # When the account last became unverified (sign-up or an email change). Null while the email is confirmed.
+    unverified_since = Column(DateTime(timezone=True), nullable=True)
     family_id = Column(Integer, ForeignKey("families.id"), nullable=True, index=True)
     avatar = Column(String(8), nullable=True)
     color = Column(String(7), nullable=True)

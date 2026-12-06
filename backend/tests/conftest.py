@@ -8,6 +8,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+# Production hashes passwords with 600,000 rounds; the suite creates hundreds of users, so it uses a cheap setting.
+os.environ.setdefault("TASKER_PBKDF2_ROUNDS", "1000")
 
 from app import auth, crud, database, main, models, schemas  # noqa: E402
 
@@ -36,6 +38,8 @@ def fresh_state(monkeypatch):
     auth.password_reset_limiter.clear()
     auth.signup_limiter.clear()
     auth.verification_limiter.clear()
+    for limiter in (auth.login_ip_limiter, auth.join_limiter, auth.family_mail_limiter, auth.recipient_mail_limiter, auth.reset_password_limiter, auth.photo_limiter, auth.reply_limiter):
+        limiter.clear()
     yield
     # Empty every table (keeping the schema) so tests stay independent.
     with engine.begin() as conn:

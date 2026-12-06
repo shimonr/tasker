@@ -49,12 +49,35 @@ proxy for other apps (attached to the Docker network `web`), `deploy.sh` reuses 
    | `ORACLE_HOST` | Server IP or hostname |
    | `ORACLE_USER` | SSH user (usually `ubuntu` or `opc`) |
    | `ORACLE_SSH_KEY` | Contents of the private key `tasker-deploy` |
-   | `ORACLE_KNOWN_HOSTS` | Optional: output of `ssh-keyscan <ip>` (pins the host key) |
+   | `ORACLE_KNOWN_HOSTS` | Required: output of `ssh-keyscan <ip>` (pins the host key; the deploy fails without it) |
 
    Optionally set an `APP_URL` **environment variable** in each GitHub environment (for example
    `https://tasks.example.com`) so the deploy job runs a smoke test.
 6. **Deploy:** push to `master` (prod) or create and push a `qa` branch (QA). The *CI/CD* workflow runs all
    tests, uploads the code and runs `deploy.sh` on the server.
+
+## Security settings to apply in GitHub and on the server
+
+These cannot be done in code; the owner does them by hand once.
+
+1. **Environment-scoped secrets.** In *Settings → Environments*, create `oracle-prod` and `oracle-qa` and put
+   `ORACLE_HOST`, `ORACLE_USER`, `ORACLE_SSH_KEY` and `ORACLE_KNOWN_HOSTS` (and `APP_URL`) there, not as repository
+   secrets, so a QA job can never read the prod key. On `oracle-prod` add **required reviewers** (and limit the
+   environment to the `master` branch; limit `oracle-qa` to `qa`).
+2. **Branch protection** for `master` and `qa` (*Settings → Branches*): require a pull request and the CI checks
+   (backend, frontend, dependency audit), block force pushes and deletions.
+3. **Restrict the deploy SSH key** in `~/.ssh/authorized_keys` on the server so it can only run the deploy, for example
+   `command="/opt/tasker/ssh-gate.sh",restrict ssh-ed25519 AAAA... tasker-deploy`. The gate script should allow only
+   `rsync --server ...` into `/opt/tasker/src/` and `bash /opt/tasker/src/(prod|qa)/deploy/oracle/deploy.sh (prod|qa)`
+   (check `$SSH_ORIGINAL_COMMAND`) and refuse everything else.
+4. **Enable Dependabot** (*Settings → Code security*): alerts and security updates, plus version updates for
+   `pip` (`/backend`), `npm` (`/frontend`), `github-actions` and `docker` if wanted.
+5. **Rotate `ADMIN_PASSWORD`** in `/opt/tasker/prod.env` and `qa.env` if the early default `admin123` was ever used
+   (also change the admin's password in the app, because the env value only seeds a new admin), then deploy again.
+6. **File modes on the server:** `chmod 600 /opt/tasker/*.env` (also `offsite.env`) and `chmod 700 /opt/tasker/backups`;
+   check with `ls -l /opt/tasker`. Dumps hold family data, so the folder must not be readable by other users.
+7. **Live server proxy:** the live server already has its own shared Caddy. Never start `edge/docker-compose.yml`
+   there (it mounts the Docker socket); `deploy.sh` only starts it on a server with nothing on ports 80/443.
 
 ## Serving on a shared domain (e.g. https://shimonr.com/tasker/)
 
