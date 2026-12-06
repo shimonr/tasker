@@ -49,7 +49,7 @@ proxy for other apps (attached to the Docker network `web`), `deploy.sh` reuses 
    | `ORACLE_HOST` | Server IP or hostname |
    | `ORACLE_USER` | SSH user (usually `ubuntu` or `opc`) |
    | `ORACLE_SSH_KEY` | Contents of the private key `tasker-deploy` |
-   | `ORACLE_KNOWN_HOSTS` | Required: output of `ssh-keyscan <ip>` (pins the host key; the deploy fails without it) |
+   | `ORACLE_KNOWN_HOSTS` | Strongly recommended: output of `ssh-keyscan <ip>` (pins the host key). Without it the deploy trusts the key on first use and prints a warning |
 
    Optionally set an `APP_URL` **environment variable** in each GitHub environment (for example
    `https://tasks.example.com`) so the deploy job runs a smoke test.
