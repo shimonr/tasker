@@ -18,7 +18,6 @@ Status after v0.13.0. Details and reasoning: the review document "Family Task Ad
 - [ ] Database unique constraints where the code relies on "once" (allowance entry per child per period, one notification per event).
 - [ ] Alembic migrations instead of the hand-written column list at startup.
 - [ ] Fix the SQLAlchemy "relationship conflicts" warnings in the startup log (task and reward suggestions, coin changes).
-- [ ] Remove the old `tasker-prod_internal` Docker network on the server after the first prod deploy of v0.13.0 (`docker network rm`).
 
 ## Ideas (from the review)
 Weekly e-mail digest, pay out the allowance ("Mark as paid"), savings goals, family goal, bonus board, mission steps and due times, calendar and iCal, investment maturity and compounding, read-only grandparent role, real PDF and XLSX files, install as an app, header that hides on scroll, first-run checklist, undo instead of confirm, accessibility pass, dark mode, one dashboard endpoint per role, photos as cached image URLs, split the big dashboard files, an end-to-end test against QA, lint and type checks in CI, quieter tests.

@@ -208,6 +208,14 @@ describe('FamilyPanel', () => {
     expect(vi.mocked(updateMember).mock.calls[0][1]).not.toHaveProperty('username')
   })
 
+  it('sends a username that a member did not have before', async () => {
+    renderPanel([parent, { ...mia, username: null }])
+    await userEvent.click(within(memberRow('Mia')!).getByRole('button', { name: 'Edit Mia' }))
+    await userEvent.type(screen.getByLabelText('Username'), 'mia_r')
+    await userEvent.click(screen.getByRole('button', { name: '💾 Save changes' }))
+    expect(vi.mocked(updateMember).mock.calls[0][1]).toHaveProperty('username', 'mia_r')
+  })
+
   it('gives a kid without an email one, and says nothing special about it', async () => {
     renderPanel()
     await userEvent.click(within(memberRow('leo')!).getByRole('button', { name: 'Edit leo' }))
